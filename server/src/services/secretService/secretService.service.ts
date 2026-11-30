@@ -5,6 +5,7 @@ import {
   RETRIEVABLE_SECRET_STATUSES,
   ROLE_PERMISSIONS,
   SECRET_STATUSES,
+  SECRET_CERTIFICATE_ISSUERS,
   SECRET_CERTIFICATE_TYPES,
   SECRET_KEY_CAPABILITIES,
   SECRET_PROVIDER_CAPABILITIES,
@@ -26,6 +27,7 @@ import {
   type SecretVersionView,
   type SecretView,
 } from '@token-vault/shared';
+import { config } from '../../config';
 import { Pagination } from '../../core/Y0Params';
 import { db, transaction } from '../../databases/client';
 import type { CancelCertificateDto, CertificateRequestDto, CompleteCertificateDto, KeyVersionDto, RetrieveSecretDto, SaveSecretDto, SecretLifecycleDto, SecretVersionDto, UpdateSecretValueDto } from '../../databases/repository/secret/secret.dto';
@@ -681,8 +683,8 @@ export default class SecretService extends BaseServices<SecretEntity, SecretView
           version: next,
           ...(c.certificate ? { certificate: c.certificate } : {}),
           ...(c.chain ? { chain: c.chain } : {}),
-          ...(c.issuer ? { issuer: { secret_id: c.issuer.secret.id, value_ref: c.issuer.valueRef }, validity_days: c.validityDays ?? 90 } : {}),
-        });
+          ...(c.issuer ? { issuer: { secret_id: c.issuer.secret.id, value_ref: c.issuer.valueRef }, ...(SECRET_CERTIFICATE_ISSUERS[c.issuer.secret.typeKey]?.validity ? { validity_days: c.validityDays ?? 90 } : {}) } : {}),
+        }, c.issuer ? { timeoutMs: config.webhookCertificateTimeoutMs } : {});
       } catch (e) {
         webhookFailure(e, 'Nothing changed.');
       }
@@ -1105,7 +1107,8 @@ export default class SecretService extends BaseServices<SecretEntity, SecretView
       SecretService.require(ctx, PERMISSIONS.SECRET_RETRIEVE);
       const ca = await this.secret(ctx.org.id, dto.issuerSecretId);
       const target = await this.secret(ctx.org.id, r.secretId);
-      if (!SECRET_CERTIFICATE_TYPES[ca.typeKey]?.issuer) throw new HttpError(409, 'CERTIFICATE_ISSUER_INVALID', 'Choose a certificate authority secret');
+      if (!SECRET_CERTIFICATE_ISSUERS[ca.typeKey]) throw new HttpError(409, 'CERTIFICATE_ISSUER_INVALID', 'Choose a CA secret, a Vault PKI issuer or an ACME account');
+      if (dto.validityDays && !SECRET_CERTIFICATE_ISSUERS[ca.typeKey]!.validity) throw badRequest('Request validation failed', { fields: { validityDays: 'An ACME certificate authority decides how long its certificates are valid' } });
       if (!RETRIEVABLE_SECRET_STATUSES.includes(effectiveStatus(ca))) throw new HttpError(409, 'CERTIFICATE_ISSUER_INVALID', `That CA secret is ${effectiveStatus(ca).toLowerCase()}`);
       if (ca.webhookId !== target.webhookId) throw new HttpError(409, 'CERTIFICATE_ISSUER_INVALID', 'That CA secret is kept by another webhook');
       const v = ca.activeVersion ? await db.findOneBy(SecretVersionEntity, { secretId: ca.id, version: ca.activeVersion }) : null;

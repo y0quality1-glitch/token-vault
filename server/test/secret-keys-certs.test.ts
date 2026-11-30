@@ -49,7 +49,7 @@ vi.mock('../src/services/webhookService/webhook.client', async (orig) => {
       if (path === '/internal/v1/secrets/certificate/complete') {
         const pending = vault.values.get(body.request_ref);
         if (!pending || pending.secret !== body.request_id) return err(404, 'CERTIFICATE_REQUEST_NOT_FOUND');
-        if (body.issuer && vault.values.get(body.issuer.value_ref)?.type !== 'ca-certificate') return err(409, 'CERTIFICATE_ISSUER_INVALID');
+        if (body.issuer && !['ca-certificate', 'vault-pki-issuer', 'acme-account'].includes(vault.values.get(body.issuer.value_ref)?.type ?? '')) return err(409, 'CERTIFICATE_ISSUER_INVALID');
         if (body.certificate === 'not for this key') return { status: 400, latencyMs: 1, body: { error: { code: 'CERTIFICATE_KEY_MISMATCH', message: 'This certificate is not for the key of this request', details: { fields: { certificate: 'Not for this request’s key' } } } } };
         vault.values.delete(body.request_ref);
         return put({ org: body.org_id, secret: body.secret_id, version: body.version, type: body.type_key, payload: { certificate: body.certificate ?? 'issued', privateKey: pending.payload.privateKey } }, { issued: !!body.issuer });
@@ -213,6 +213,28 @@ suite('Keys and certificates: certificate expiry and renewal, key operations wit
 
     // Other certificate types are not renewed this way.
     await expect(m.secrets.requestCertificate(owner, { id: ca.id } as any)).rejects.toMatchObject({ code: 'CERTIFICATE_NOT_RENEWABLE' });
+  });
+
+  it('Vault PKI issuers and ACME accounts issue renewals too; an ACME CA decides the validity', async () => {
+    vault.cert = certInfo('edge.example.test', 10);
+    const s = await m.secrets.create(owner, { name: 'edge-tls', typeKey: 'tls-certificate', environment: 'production', project: 'web', payload: { certificate: PEM_CERT, privateKey: PEM_KEY } } as any);
+    const pki = await m.secrets.create(owner, { name: 'vault-pki-web', typeKey: 'vault-pki-issuer', environment: 'production', project: 'pki', payload: { address: 'https://vault.internal:8200', role: 'web', token: 'hvs.test-token' } } as any);
+    const acme = await m.secrets.create(owner, { name: 'letsencrypt', typeKey: 'acme-account', environment: 'production', project: 'pki', payload: { directoryUrl: 'https://acme.example.test/directory', dnsProvider: 'cloudflare', cloudflareApiToken: 'cf-token' } } as any);
+    expect(pki.certificate).toBeNull();
+
+    const r1 = await m.secrets.requestCertificate(owner, { id: s.id } as any);
+    vault.cert = certInfo('edge.example.test', 30);
+    const viaPki = await m.secrets.completeCertificate(owner, { requestId: r1.id, issuerSecretId: pki.id, validityDays: 30, reason: '' } as any);
+    expect(viaPki.certificateRequests[0]).toMatchObject({ status: 'COMPLETED', issuer: { id: pki.id } });
+    expect(vault.calls.at(-1)!.body).toMatchObject({ issuer: { secret_id: pki.id }, validity_days: 30 });
+
+    const r2 = await m.secrets.requestCertificate(owner, { id: s.id } as any);
+    await expect(m.secrets.completeCertificate(owner, { requestId: r2.id, issuerSecretId: acme.id, validityDays: 30, reason: '' } as any)).rejects.toMatchObject({ details: { fields: { validityDays: expect.any(String) } } });
+    vault.cert = certInfo('edge.example.test', 90);
+    const viaAcme = await m.secrets.completeCertificate(owner, { requestId: r2.id, issuerSecretId: acme.id, reason: '' } as any);
+    expect(viaAcme).toMatchObject({ activeVersion: 3, expiresAt: (vault.cert as any).notAfter });
+    expect(vault.calls.at(-1)!.body.issuer).toEqual({ secret_id: acme.id, value_ref: expect.any(String) });
+    expect(vault.calls.at(-1)!.body).not.toHaveProperty('validity_days');
   });
 
   it('a grant can allow using a key without reading it; usage policy, grant and version all have to allow it', async () => {

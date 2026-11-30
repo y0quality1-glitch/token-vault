@@ -98,7 +98,8 @@ function send(url: URL, method: string, headers: Record<string, string>, body: s
   });
 }
 
-export async function callWebhook<T = any>(webhook: Pick<WebhookRecord, 'endpointUrl' | 'simulateOutage'> & Partial<Pick<WebhookRecord, 'authenticationType'>>, method: 'GET' | 'POST', path: string, payload?: unknown): Promise<WebhookResponse<T>> {
+export async function callWebhook<T = any>(webhook: Pick<WebhookRecord, 'endpointUrl' | 'simulateOutage'> & Partial<Pick<WebhookRecord, 'authenticationType'>>, method: 'GET' | 'POST', path: string, payload?: unknown, opts: { timeoutMs?: number } = {}): Promise<WebhookResponse<T>> {
+  const timeoutMs = opts.timeoutMs ?? config.webhookTimeoutMs;
   if (webhook.simulateOutage) {
     throw new WebhookUnavailableError('SIMULATED_OUTAGE', 'Customer webhook unavailable (simulated outage enabled)');
   }
@@ -118,10 +119,10 @@ export async function callWebhook<T = any>(webhook: Pick<WebhookRecord, 'endpoin
   const started = Date.now();
   let res: Awaited<ReturnType<typeof send>>;
   try {
-    res = await send(url, method, { 'content-type': 'application/json', 'x-tv-timestamp': timestamp, 'x-tv-nonce': nonce, 'x-tv-signature': signature }, body, config.webhookTimeoutMs);
+    res = await send(url, method, { 'content-type': 'application/json', 'x-tv-timestamp': timestamp, 'x-tv-nonce': nonce, 'x-tv-signature': signature }, body, timeoutMs);
   } catch (e) {
     const err = e as Error & { code?: string };
-    if (err.name === 'TimeoutError' || err.name === 'AbortError') throw new WebhookUnavailableError('TIMEOUT', `Customer webhook did not respond within ${config.webhookTimeoutMs} ms`);
+    if (err.name === 'TimeoutError' || err.name === 'AbortError') throw new WebhookUnavailableError('TIMEOUT', `Customer webhook did not respond within ${timeoutMs} ms`);
     const tlsReason = err.code ? TLS_REASONS[err.code] : undefined;
     if (tlsReason) throw new WebhookUnavailableError('TLS_ERROR', `TLS: the customer webhook at ${url.host} was not trusted: ${tlsReason}`);
     if (err.code === 'EPROTO' || /SSL|TLS|certificate|handshake/i.test(err.message)) {

@@ -121,11 +121,31 @@ jobs:
       localstack:
         image: localstack/localstack:3.8
         env:
-          SERVICES: kms
+          SERVICES: kms,route53
         ports: ['4566:4566']
+      # Secret Management phase 7: MySQL dynamic credentials and ACME issuance (Pebble, the ACME test CA).
+      mysql:
+        image: mysql:8.4@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00
+        env:
+          MYSQL_ROOT_PASSWORD: ci-mysql-root
+          MYSQL_DATABASE: tv_test
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd "mysqladmin ping -uroot -pci-mysql-root --silent"
+          --health-interval 3s --health-timeout 3s --health-retries 40
+      pebble:
+        image: ghcr.io/letsencrypt/pebble@sha256:0c81f05db371f436c97fb894bd6d2ab8fc9c8e2ce40f8bef8a8e15941bcd75ef
+        env:
+          PEBBLE_VA_ALWAYS_VALID: '1'
+          PEBBLE_VA_NOSLEEP: '1'
+        ports: ['14000:14000']
     env:
       WEBHOOK_TEST_DATABASE_URL: postgres://token_vault_customer:token_vault_customer@127.0.0.1:5432/token_vault_customer_test
       VAULT_TEST_ADDR: http://localhost:8200
+      MYSQL_TEST_URL: mysql://root:ci-mysql-root@127.0.0.1:3306/tv_test
+      ACME_TEST_DIRECTORY: https://localhost:14000/dir
+      # Pebble's TLS certificate is signed by its own test root (a copy is in the repository).
+      NODE_EXTRA_CA_CERTS: ${{ github.workspace }}/webhook/test/fixtures/pebble.minica.pem
       VAULT_TEST_TOKEN: ci-dev-root-token
       KMS_TEST_ENDPOINT: http://localhost:4566
       AWS_ACCESS_KEY_ID: test
@@ -142,11 +162,12 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Wait for Vault and LocalStack
+      - name: Wait for Vault, LocalStack and Pebble
         run: |
-          for i in $(seq 1 60); do curl -sf localhost:8200/v1/sys/health >/dev/null && curl -sf localhost:4566/_localstack/health | grep -q '"kms": "\(available\|running\)"' && exit 0; sleep 2; done
+          for i in $(seq 1 60); do curl -sf localhost:8200/v1/sys/health >/dev/null && curl -sf localhost:4566/_localstack/health | grep -q '"kms": "\(available\|running\)"' && curl -sfk https://localhost:14000/dir >/dev/null && exit 0; sleep 2; done
           echo "key services did not start"; exit 1
-      # Includes the provider tests against real Vault Transit and the KMS API, and the store's move from an env key to each.
+      # Includes the provider tests against real Vault Transit and the KMS API, and the store's move from an env key to each;
+      # MySQL dynamic credentials, Vault PKI issuing, and ACME issuing through Pebble with DNS-01 (Route 53 on LocalStack).
       - name: Webhook tests with the key services
         run: npm test -w webhook
 

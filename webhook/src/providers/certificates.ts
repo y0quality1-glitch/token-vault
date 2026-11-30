@@ -63,14 +63,15 @@ export function describeKey(k: KeyObject): string {
 }
 
 const date = (c: X509Certificate, which: 'validFrom' | 'validTo') => new Date((c as unknown as Record<string, Date | undefined>)[`${which}Date`] ?? c[which]).toISOString();
-const oneLine = (dn: string) => dn.split('\n').filter(Boolean).join(', ');
+/** A DN on one line. ACME CAs often issue certificates with an empty subject, which Node reports as undefined. */
+const oneLine = (dn: string | undefined) => (dn ?? '').split('\n').filter(Boolean).join(', ');
 const signed = (child: X509Certificate, parent: X509Certificate) => child.checkIssued(parent) && child.verify(parent.publicKey);
 
 function describe(cert: X509Certificate, chain: X509Certificate[], key: KeyObject | null): CertificateInfo {
   const all = [cert, ...chain];
   return {
     subject: oneLine(cert.subject),
-    commonName: /(?:^|\n)CN=([^\n]+)/.exec(cert.subject)?.[1] ?? null,
+    commonName: /(?:^|\n)CN=([^\n]+)/.exec(cert.subject ?? '')?.[1] ?? null,
     issuer: oneLine(cert.issuer),
     serialNumber: cert.serialNumber.toUpperCase(),
     notBefore: date(cert, 'validFrom'),
