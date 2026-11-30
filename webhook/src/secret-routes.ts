@@ -1,11 +1,13 @@
 import type { Request, Response, NextFunction, Router } from 'express';
-import { CERTIFICATE_KEY_ALGORITHMS, CUSTOM_SECRET_TYPE_PREFIX, KEY_OPERATIONS, SECRET_CERTIFICATE_TYPES, SecretTypeError, generatableSecretFields, generateSecretFieldValue, summarizeSecretPayload, unknownSecretFields, validateCustomSecretType, validateSecretPayload, type CertificateInfo, type CertificateKeyAlgorithm, type KeyOperation, type SecretPayload, type SecretTypeDefinition } from '@token-vault/shared';
+import { CERTIFICATE_KEY_ALGORITHMS, CUSTOM_SECRET_TYPE_PREFIX, KEY_OPERATIONS, SECRET_CERTIFICATE_ISSUERS, SECRET_CERTIFICATE_TYPES, SecretTypeError, generatableSecretFields, generateSecretFieldValue, summarizeSecretPayload, unknownSecretFields, validateCustomSecretType, validateSecretPayload, type CertificateInfo, type CertificateKeyAlgorithm, type KeyOperation, type SecretPayload, type SecretTypeDefinition } from '@token-vault/shared';
 import { keyIdOfRef, KeyServiceUnavailableError } from './store/credential-store';
 import { SecretValueUnreadableError, destroyValues, getValue, readValue, storeValue } from './store/secret-store';
 import { secretTypeSync, secretTypes } from './providers/secret-types';
 import { ProviderError, engines, type Connection } from './providers/secret-engines';
 import { CertificateError, issueCertificate, keyAlgorithmOf, readCertificate, renewalRequest } from './providers/certificates';
 import { KeyOperationError, checkStoredKey, keyOperation } from './providers/key-engines';
+import { issueWithAcme, issueWithVaultPki, newAcmeAccountKey } from './providers/certificate-issuers';
+import { createPrivateKey } from 'node:crypto';
 
 /**
  * Secret values (Secret Management, spec 4.9.4–4.9.8). Every route requires the control
@@ -31,7 +33,8 @@ import { KeyOperationError, checkStoredKey, keyOperation } from './providers/key
  *                                       for a new key, kept encrypted under the request id until the certificate comes
  *   POST /internal/v1/secrets/certificate/complete  {org_id, secret_id, type_key, request_id, request_ref, version,
  *                                       certificate?, chain?, issuer?: {secret_id, value_ref}, validity_days?} → 201 the new
- *                                       key with its certificate (uploaded, or issued by a CA secret) as a new version
+ *                                       key with its certificate as a new version: uploaded, or issued by a CA secret, a
+ *                                       Vault PKI role or an ACME account (DNS-01 through Route 53 or Cloudflare)
  *
  * Certificate types are read when stored: an unreadable certificate, a private key that is not
  * its own, or (for new values) an expired certificate is refused; what it says is returned as
@@ -100,6 +103,14 @@ export function secretRoutes(r: Router, { requireSignature, signedJson }: Helper
   /** Certificates are read and keys parsed before anything is stored; false: refused (answered). */
   function checkValue(req: Request, res: Response, type: SecretTypeDefinition, value: SecretPayload, refuseExpired: boolean): { certificate: CertificateInfo | null } | false {
     try {
+      if (type.key === 'acme-account' && value.accountKey) {
+        try {
+          createPrivateKey(String(value.accountKey));
+        } catch {
+          fail(req, res, 400, 'SECRET_INVALID', 'The value does not match its secret type', { fields: { accountKey: 'cannot be read as a private key (PEM)' } });
+          return false;
+        }
+      }
       const keyIssue = checkStoredKey(type.key, value);
       if (keyIssue) {
         fail(req, res, 400, 'SECRET_INVALID', 'The value does not match its secret type', { fields: { [keyIssue.field]: keyIssue.message } });
@@ -123,6 +134,8 @@ export function secretRoutes(r: Router, { requireSignature, signedJson }: Helper
     if (!type) return fail(req, res, 400, 'SECRET_TYPE_UNKNOWN', 'This webhook does not know that secret type (it is not in the verified catalog, or the custom definition is invalid)');
     const { value, issues } = validateSecretPayload(type, b.payload);
     if (Object.keys(issues).length) return fail(req, res, 400, 'SECRET_INVALID', 'The value does not match its secret type', { fields: issues });
+    // An ACME account without a key gets one here; it never leaves the webhook.
+    if (type.key === 'acme-account' && !value.accountKey) value.accountKey = newAcmeAccountKey();
     const checked = checkValue(req, res, type, value, true);
     if (!checked) return;
     try {
@@ -392,9 +405,12 @@ export function secretRoutes(r: Router, { requireSignature, signedJson }: Helper
       const issuer = b.issuer && typeof b.issuer === 'object' ? (b.issuer as Record<string, unknown>) : null;
       if (issuer) {
         const ca = await getValue(orgId, id(issuer.secret_id), id(issuer.value_ref));
-        if (!ca || !SECRET_CERTIFICATE_TYPES[ca.typeKey]?.issuer) return fail(req, res, 409, 'CERTIFICATE_ISSUER_INVALID', 'The issuer is not a certificate authority secret');
+        const kind = ca ? SECRET_CERTIFICATE_ISSUERS[ca.typeKey]?.kind : undefined;
+        if (!ca || !kind) return fail(req, res, 409, 'CERTIFICATE_ISSUER_INVALID', 'The issuer is not a CA secret, a Vault PKI issuer or an ACME account');
         const days = Number.isInteger(b.validity_days) && b.validity_days >= 1 && b.validity_days <= 825 ? b.validity_days : 90;
-        ({ certificate, chain } = await issueCertificate(String(key.csr), await readValue(ca), days));
+        const issuerValue = await readValue(ca);
+        ({ certificate, chain } = kind === 'local' ? await issueCertificate(String(key.csr), issuerValue, days) : kind === 'vault-pki' ? await issueWithVaultPki(String(key.csr), issuerValue, days) : await issueWithAcme(String(key.csr), issuerValue));
+        console.log(`[vault] certificate request ${pending.secretId}: issued by ${kind} issuer ${ca.secretId}`);
       }
       if (!certificate) return fail(req, res, 400, 'INVALID_CERTIFICATE_REQUEST', 'Give the certificate the CA issued, or an issuer');
       const { value, issues } = validateSecretPayload(type, { certificate, privateKey: key.privateKey, ...(chain ? { chain } : {}) });
@@ -413,7 +429,7 @@ export function secretRoutes(r: Router, { requireSignature, signedJson }: Helper
     } catch (e) {
       if (e instanceof CertificateError) return fail(req, res, e.code === 'CERTIFICATE_ISSUER_INVALID' ? 409 : 400, e.code, e.message, e.field ? { fields: { [e.field]: e.message } } : undefined);
       if (pgCode(e) === '23505') return fail(req, res, 409, 'SECRET_VERSION_EXISTS', `Version ${version} of this secret is already stored`);
-      valueFailure(req, res, e, `certificate request ${pending.secretId}`);
+      providerFailure(req, res, e, `certificate request ${pending.secretId}`);
     }
   });
 

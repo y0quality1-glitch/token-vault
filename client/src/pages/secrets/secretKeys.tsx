@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { BadgeCheck, Ban, Download, FileBadge, KeyRound, PlayCircle, RefreshCw, Upload, XCircle } from 'lucide-react';
 import {
   CERTIFICATE_KEY_ALGORITHMS,
+  SECRET_CERTIFICATE_ISSUERS,
   SECRET_CERTIFICATE_TYPES,
   type CertificateInfo,
   type CertificateRequestStatus,
@@ -374,8 +375,12 @@ function PendingRequest({ secret: s, request: r, canAct, onChanged }: { secret: 
   const [cancelling, setCancelling] = useState(false);
   const upload = useMutation((body: unknown) => api.post<SecretDetail>('/secret/certificate/complete', body));
   const issue = useMutation((body: unknown) => api.post<SecretDetail>('/secret/certificate/complete', body));
-  const cas = usePost<{ items: SecretView[]; total: number }>(canAct ? '/secret/getall' : null, { typeKey: 'ca-certificate', pageSize: 100, sortBy: 'name', sortOrder: 'asc' });
-  const issuers = (cas.data?.items ?? []).filter((x) => x.id !== s.id);
+  // Issuers: CA secrets with their key, Vault PKI roles and ACME accounts (all in the certificate category).
+  const cas = usePost<{ items: SecretView[]; total: number }>(canAct ? '/secret/getall' : null, { category: 'certificate', pageSize: 100, sortBy: 'name', sortOrder: 'asc' });
+  const issuers = (cas.data?.items ?? []).filter((x) => x.id !== s.id && !!SECRET_CERTIFICATE_ISSUERS[x.typeKey]);
+  const chosen = issuers.find((x) => x.id === issuerId);
+  const choosesValidity = !chosen || SECRET_CERTIFICATE_ISSUERS[chosen.typeKey]!.validity;
+  const issuerLabel = (typeKey: string) => ({ 'ca-certificate': 'CA secret', 'vault-pki-issuer': 'Vault PKI', 'acme-account': 'ACME' })[typeKey] ?? typeKey;
   const uploadErrors: Record<string, string> = { ...upload.fieldErrors, ...errors };
   const issueErrors: Record<string, string> = { ...issue.fieldErrors, ...errors };
   const certificateError = uploadErrors['payload.certificate'] ?? uploadErrors.certificate ?? uploadErrors.payload;
@@ -397,13 +402,13 @@ function PendingRequest({ secret: s, request: r, canAct, onChanged }: { secret: 
 
   async function doIssue() {
     const e: Record<string, string> = {};
-    if (!issuerId) e.issuerSecretId = 'Choose a CA secret';
+    if (!issuerId) e.issuerSecretId = 'Choose an issuer';
     const n = Number(days);
-    if (!/^\d+$/.test(days.trim()) || n < 1 || n > 825) e.validityDays = 'A whole number of days, 1 to 825';
+    if (choosesValidity && (!/^\d+$/.test(days.trim()) || n < 1 || n > 825)) e.validityDays = 'A whole number of days, 1 to 825';
     setErrors(e);
     if (Object.keys(e).length) return;
     upload.setError(null);
-    const res = await issue.run({ requestId: r.id, issuerSecretId: issuerId, validityDays: n });
+    const res = await issue.run({ requestId: r.id, issuerSecretId: issuerId, ...(choosesValidity ? { validityDays: n } : {}) });
     if (!res) return;
     toast.success('Certificate issued', `Version ${res.activeVersion ?? ''} is the new certificate.`);
     await onChanged();
@@ -467,23 +472,27 @@ function PendingRequest({ secret: s, request: r, canAct, onChanged }: { secret: 
             }}
           >
             <div>
-              <p className="text-sm font-medium text-slate-800">Issue with a CA secret</p>
-              <p className="text-xs text-slate-500">A CA certificate stored in this organization signs the CSR on the customer webhook. You also need secret:retrieve on the CA secret.</p>
+              <p className="text-sm font-medium text-slate-800">Issue it here</p>
+              <p className="text-xs text-slate-500">A CA secret of this organization signs the CSR on the customer webhook, a Vault PKI role signs it in Vault, or an ACME account (e.g. Let’s Encrypt) has it issued after proving each name with a DNS-01 record. Needs secret:retrieve too. ACME can take a minute or two.</p>
             </div>
-            <Field label="CA secret" htmlFor="secret-cert-issuer-select" required error={issueErrors.issuerSecretId} hint={cas.error ? `CA secrets could not be loaded: ${cas.error.message}` : undefined}>
+            <Field label="Issuer" htmlFor="secret-cert-issuer-select" required error={issueErrors.issuerSecretId} hint={cas.error ? `Issuers could not be loaded: ${cas.error.message}` : undefined}>
               <Select id="secret-cert-issuer-select" value={issuerId} onChange={(e) => setIssuerId(e.target.value)} invalid={!!issueErrors.issuerSecretId} data-testid="secret-cert-issuer-select">
-                <option value="">{cas.loading && !cas.data ? 'Loading CA secrets…' : issuers.length ? 'Choose a CA secret…' : 'No CA secrets in this organization'}</option>
+                <option value="">{cas.loading && !cas.data ? 'Loading issuers…' : issuers.length ? 'Choose an issuer…' : 'No CA secrets, Vault PKI issuers or ACME accounts in this organization'}</option>
                 {issuers.map((x) => (
                   <option key={x.id} value={x.id}>
-                    {x.name} · {x.project}/{x.environment}
+                    {issuerLabel(x.typeKey)}: {x.name} · {x.project}/{x.environment}
                     {x.status !== 'ACTIVE' ? ` (${x.status.toLowerCase()})` : ''}
                   </option>
                 ))}
               </Select>
             </Field>
-            <Field label="Valid for (days)" htmlFor="secret-cert-issuer-days" error={issueErrors.validityDays} hint="1 to 825 days.">
-              <Input id="secret-cert-issuer-days" type="number" min={1} max={825} step={1} value={days} onChange={(e) => setDays(e.target.value)} invalid={!!issueErrors.validityDays} data-testid="secret-cert-issuer-days" />
-            </Field>
+            {choosesValidity ? (
+              <Field label="Valid for (days)" htmlFor="secret-cert-issuer-days" error={issueErrors.validityDays} hint="1 to 825 days.">
+                <Input id="secret-cert-issuer-days" type="number" min={1} max={825} step={1} value={days} onChange={(e) => setDays(e.target.value)} invalid={!!issueErrors.validityDays} data-testid="secret-cert-issuer-days" />
+              </Field>
+            ) : (
+              <p className="text-xs text-slate-500" data-testid="secret-cert-issuer-acme-note">The ACME certificate authority decides how long the certificate is valid (Let’s Encrypt: 90 days).</p>
+            )}
             <ApiErrorCallout error={issue.error} shownFields={['issuerSecretId', 'validityDays']} />
             <div className="flex justify-end">
               <Button type="submit" loading={issue.pending} disabled={!issuers.length} data-testid="secret-cert-complete-issue">

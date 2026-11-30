@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import pg from 'pg';
+import mysql from 'mysql2/promise';
 import { AssumeRoleCommand, GetCallerIdentityCommand, STSClient } from '@aws-sdk/client-sts';
 import type { SecretPayload } from '@token-vault/shared';
 import { config } from '../config';
@@ -10,7 +11,10 @@ import { config } from '../config';
  *  - postgresql (static): rotate its own password, check the login works;
  *  - postgresql-dynamic: create a role per lease (LOGIN, VALID UNTIL, the configured grants),
  *    lengthen it, drop it; rotate the administrative password; check;
- *  - aws-sts-dynamic: AssumeRole per lease (session credentials expire on their own); check.
+ *  - aws-sts-dynamic: AssumeRole per lease (session credentials expire on their own); check;
+ *  - mysql (static): rotate its own password, check;
+ *  - mysql-dynamic: a user per lease with the configured grants, dropped when the lease ends
+ *    (MySQL has no login expiry: the lifecycle job ends expired leases); rotate; check.
  * Nothing here logs a password or a key; provider errors are reduced to a code and a short
  * message without credentials.
  */
@@ -172,6 +176,111 @@ const postgres = {
   },
 };
 
+// ── MySQL / MariaDB ─────────────────────────────────────────────────
+
+function mysqlError(e: unknown, what: string): ProviderError {
+  if (e instanceof ProviderError) return e;
+  const err = e as { code?: string; errno?: number; message?: string };
+  if (['ECONNREFUSED', 'ENOTFOUND', 'ETIMEDOUT', 'ECONNRESET', 'EHOSTUNREACH', 'PROTOCOL_CONNECTION_LOST'].includes(err.code ?? '') || /timeout/i.test(err.message ?? '')) return new ProviderError('PROVIDER_UNAVAILABLE', `The database could not be reached to ${what}`, true);
+  if (err.code === 'ER_ACCESS_DENIED_ERROR') return new ProviderError('PROVIDER_AUTH_FAILED', `The database refused the stored login (${what})`);
+  if (err.code === 'ER_DBACCESS_DENIED_ERROR') return new ProviderError('PROVIDER_PERMISSION_DENIED', 'The stored login may not use that database');
+  if (/_DENIED_ERROR$/.test(err.code ?? '')) return new ProviderError('PROVIDER_PERMISSION_DENIED', `The stored login lacks the privilege to ${what}`);
+  if (err.errno) return new ProviderError('PROVIDER_SQL_ERROR', `The database refused a statement while trying to ${what} (error ${err.errno})`);
+  return new ProviderError('PROVIDER_ERROR', `The database could not ${what}`);
+}
+
+async function withMysql<T>(c: Connection, user: string, password: string, what: string, fn: (conn: mysql.Connection) => Promise<T>): Promise<T> {
+  checkHost(c);
+  let conn: mysql.Connection | null = null;
+  try {
+    conn = await mysql.createConnection({ host: c.host, port: c.port, user, password, ...(c.database ? { database: c.database } : {}), ssl: c.ssl ? { rejectUnauthorized: true } : undefined, connectTimeout: 5_000, multipleStatements: false });
+    conn.on('error', () => undefined);
+    return await fn(conn);
+  } catch (e) {
+    throw mysqlError(e, what);
+  } finally {
+    await conn?.end().catch(() => undefined);
+  }
+}
+
+const mysqlConnection = (p: SecretPayload, fallback?: Partial<Connection>): Connection => ({
+  host: String(p.host ?? fallback?.host ?? ''),
+  port: Number(p.port ?? fallback?.port ?? 3306),
+  database: String(p.database ?? fallback?.database ?? ''),
+  ssl: p.ssl === true || fallback?.ssl === true,
+});
+
+const userHostOf = (p: SecretPayload) => (typeof p.userHost === 'string' && p.userHost ? p.userHost : '%');
+
+const mysqlEngine = {
+  async check(p: SecretPayload, conn: Connection): Promise<string> {
+    return withMysql(conn, String(p.username), String(p.password), 'check the login', async (c) => {
+      const [rows] = await c.query<mysql.RowDataPacket[]>('SELECT CURRENT_USER() AS who');
+      return `connected as ${rows[0]!.who}`;
+    });
+  },
+
+  /** The login changes its own password; the new one is then checked by logging in with it. */
+  async rotate(p: SecretPayload, conn: Connection): Promise<SecretPayload> {
+    const password = newPassword();
+    await withMysql(conn, String(p.username), String(p.password), 'change the password', (c) => c.query('ALTER USER CURRENT_USER() IDENTIFIED BY ?', [password]));
+    try {
+      await withMysql(conn, String(p.username), password, 'log in with the new password', (c) => c.query('SELECT 1'));
+    } catch (e) {
+      await withMysql(conn, String(p.username), password, 'restore the password', (c) => c.query('ALTER USER CURRENT_USER() IDENTIFIED BY ?', [String(p.password)])).catch(() => undefined);
+      throw e;
+    }
+    return { ...p, password };
+  },
+
+  async restore(p: SecretPayload, rotated: SecretPayload, conn: Connection): Promise<void> {
+    await withMysql(conn, String(p.username), String(rotated.password), 'restore the password', (c) => c.query('ALTER USER CURRENT_USER() IDENTIFIED BY ?', [String(p.password)]));
+  },
+
+  /** A user for the lease, then the grant statements; if a grant fails the user is dropped again (MySQL DDL is not transactional). */
+  async lease(p: SecretPayload, leaseId: string, expiresAt: Date): Promise<LeaseCredentials> {
+    const conn = mysqlConnection(p);
+    const user = leaseRoleName(leaseId).slice(0, 32);
+    const host = userHostOf(p);
+    const password = newPassword();
+    await withMysql(conn, String(p.username), String(p.password), 'create the lease user', async (c) => {
+      const quoted = `${c.escape(user)}@${c.escape(host)}`;
+      await c.query('CREATE USER ?@? IDENTIFIED BY ?', [user, host, password]);
+      try {
+        for (const stmt of grantStatements(String(p.creationStatements ?? ''), quoted)) await c.query(stmt);
+      } catch (e) {
+        await c.query('DROP USER IF EXISTS ?@?', [user, host]).catch(() => undefined);
+        throw e;
+      }
+    });
+    return { username: user, credentials: { username: user, password, host: conn.host, port: String(conn.port), ...(conn.database ? { database: conn.database } : {}) }, expiresAt: expiresAt.toISOString(), renewable: true };
+  },
+
+  /** MySQL has no login expiry to move: a renewal only checks the user still exists. */
+  async renew(p: SecretPayload, username: string): Promise<void> {
+    await withMysql(mysqlConnection(p), String(p.username), String(p.password), 'lengthen the lease', async (c) => {
+      try {
+        await c.query('SHOW GRANTS FOR ?@?', [username, userHostOf(p)]);
+      } catch (e) {
+        if ((e as { code?: string }).code === 'ER_NONEXISTING_GRANT') throw new ProviderError('LEASE_NOT_FOUND', 'The lease user no longer exists at the database');
+        throw e;
+      }
+    });
+  },
+
+  /** Ends the user's sessions (where the login may see and kill them) and drops it. */
+  async revoke(p: SecretPayload, username: string): Promise<void> {
+    if (!username.startsWith('tv_')) throw new ProviderError('LEASE_NOT_FOUND', 'Not a lease user');
+    await withMysql(mysqlConnection(p), String(p.username), String(p.password), 'drop the lease user', async (c) => {
+      const host = userHostOf(p);
+      await c.query('ALTER USER IF EXISTS ?@? ACCOUNT LOCK', [username, host]).catch(() => undefined);
+      const [sessions] = await c.query<mysql.RowDataPacket[]>('SELECT ID AS id FROM information_schema.PROCESSLIST WHERE USER = ?', [username]).catch(() => [[]] as unknown as [mysql.RowDataPacket[]]);
+      for (const s of sessions) await c.query(`KILL ${Number(s.id)}`).catch(() => undefined);
+      await c.query('DROP USER IF EXISTS ?@?', [username, host]);
+    });
+  },
+};
+
 // ── AWS STS ─────────────────────────────────────────────────────────
 
 function stsClient(p: SecretPayload) {
@@ -225,6 +334,7 @@ const awsSts = {
 export const engines = {
   async check(typeKey: string, p: SecretPayload, connection?: Partial<Connection>): Promise<string> {
     if (typeKey === 'postgresql' || typeKey === 'postgresql-dynamic') return postgres.check(p, pgConnection(p, connection));
+    if (typeKey === 'mysql' || typeKey === 'mysql-dynamic') return mysqlEngine.check(p, mysqlConnection(p, connection));
     if (typeKey === 'aws-sts-dynamic') return awsSts.check(p);
     throw new ProviderError('PROVIDER_NOT_SUPPORTED', 'This webhook cannot connect to the provider of this secret type');
   },
@@ -234,21 +344,32 @@ export const engines = {
       const next = await postgres.rotate(p, conn);
       return { next, undo: () => postgres.restore(p, next, conn) };
     }
+    if (typeKey === 'mysql' || typeKey === 'mysql-dynamic') {
+      const conn = mysqlConnection(p, connection);
+      const next = await mysqlEngine.rotate(p, conn);
+      return { next, undo: () => mysqlEngine.restore(p, next, conn) };
+    }
     throw new ProviderError('PROVIDER_NOT_SUPPORTED', 'This secret type cannot be rotated at its provider');
   },
   async lease(typeKey: string, p: SecretPayload, leaseId: string, expiresAt: Date): Promise<LeaseCredentials> {
     if (typeKey === 'postgresql-dynamic') return postgres.lease(p, leaseId, expiresAt);
+    if (typeKey === 'mysql-dynamic') return mysqlEngine.lease(p, leaseId, expiresAt);
     if (typeKey === 'aws-sts-dynamic') return awsSts.lease(p, leaseId, expiresAt);
     throw new ProviderError('PROVIDER_NOT_SUPPORTED', 'This secret type does not issue leases');
   },
   async renew(typeKey: string, p: SecretPayload, username: string, expiresAt: Date): Promise<void> {
     if (typeKey === 'postgresql-dynamic') return postgres.renew(p, username, expiresAt);
+    if (typeKey === 'mysql-dynamic') return mysqlEngine.renew(p, username);
     throw new ProviderError('LEASE_NOT_RENEWABLE', 'Leases of this type cannot be lengthened; ask for a new one');
   },
   /** False when the provider cannot end a credential early (it expires on its own). */
   async revoke(typeKey: string, p: SecretPayload, username: string): Promise<boolean> {
     if (typeKey === 'postgresql-dynamic') {
       await postgres.revoke(p, username);
+      return true;
+    }
+    if (typeKey === 'mysql-dynamic') {
+      await mysqlEngine.revoke(p, username);
       return true;
     }
     if (typeKey === 'aws-sts-dynamic') return false;

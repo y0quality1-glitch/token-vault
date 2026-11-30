@@ -114,6 +114,8 @@ export const config = {
   cookieSecure: process.env.NODE_ENV === 'production',
   executionTtlMs: 30_000,
   webhookTimeoutMs: 5_000,
+  /** Certificate issuing through ACME waits for DNS-01 validation and the CA (the webhook gives up after ACME_ORDER_TIMEOUT). */
+  webhookCertificateTimeoutMs: Number(process.env.WEBHOOK_CERTIFICATE_TIMEOUT_MS ?? 180_000),
   /** mTLS to customer webhooks: CA, client certificate, https-only. */
   webhookTls,
   /** Where the admin console is served; OAuth providers redirect back to <this>/oauth/callback. */

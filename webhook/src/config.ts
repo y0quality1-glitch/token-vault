@@ -172,6 +172,15 @@ export const config = {
   awsStsEndpoint: process.env.AWS_STS_ENDPOINT || undefined,
   /** Optional AWS KMS endpoint for aws-kms-key secrets (private endpoints, tests); default: the regional AWS endpoint. */
   awsKmsEndpoint: process.env.AWS_KMS_ENDPOINT || undefined,
+  /** ACME DNS-01 through Route 53 (optional endpoint for tests) or Cloudflare (API base URL). */
+  awsRoute53Endpoint: process.env.AWS_ROUTE53_ENDPOINT || undefined,
+  cloudflareApiUrl: process.env.CLOUDFLARE_API_URL || 'https://api.cloudflare.com/client/v4',
+  /** Seconds to wait for a DNS-01 record to show in public DNS before answering the challenge (0: do not check). */
+  acmeDnsPropagationTimeoutS: Number(process.env.ACME_DNS_PROPAGATION_TIMEOUT ?? 120),
+  /** Resolvers used for that check (comma-separated IPs); default: the system's. */
+  acmeDnsResolvers: (process.env.ACME_DNS_RESOLVERS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
+  /** Longest an ACME order may take, validation included. */
+  acmeOrderTimeoutS: Number(process.env.ACME_ORDER_TIMEOUT ?? 150),
   /** Lifetime of access tokens issued by the simulated OAuth server (mock mode only). */
   mockOAuthTokenTtlS: Number(process.env.MOCK_OAUTH_TOKEN_TTL_S ?? 3600),
   /** if-missing: (re)create demo mock credentials only where absent or unreadable. reset: wipe the store first (tests). */

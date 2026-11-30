@@ -413,6 +413,8 @@ export interface SecretProviderCapabilities {
 /** Types the customer webhook has a provider engine for. */
 export const SECRET_PROVIDER_CAPABILITIES: Record<string, SecretProviderCapabilities> = {
   postgresql: { lease: false, renew: false, revoke: false, rotate: true, check: true },
+  mysql: { lease: false, renew: false, revoke: false, rotate: true, check: true },
+  'mysql-dynamic': { lease: true, renew: true, revoke: true, rotate: true, check: true },
   'postgresql-dynamic': { lease: true, renew: true, revoke: true, rotate: true, check: true },
   'aws-sts-dynamic': { lease: true, renew: false, revoke: false, rotate: false, check: true },
 };
@@ -598,6 +600,17 @@ export const SECRET_CERTIFICATE_TYPES: Record<string, { renewable: boolean; issu
   'tls-certificate': { renewable: true, issuer: false },
   'ca-certificate': { renewable: false, issuer: true },
   pkcs12: { renewable: false, issuer: false },
+};
+
+/**
+ * Secrets that can issue a certificate for a renewal request: a CA secret with its key (signed by
+ * the webhook), a Vault PKI role (signed by Vault), or an ACME account (issued by the ACME CA after
+ * DNS-01 validation). `validity`: whether the requester chooses how long it is valid.
+ */
+export const SECRET_CERTIFICATE_ISSUERS: Record<string, { kind: 'local' | 'vault-pki' | 'acme'; validity: boolean }> = {
+  'ca-certificate': { kind: 'local', validity: true },
+  'vault-pki-issuer': { kind: 'vault-pki', validity: true },
+  'acme-account': { kind: 'acme', validity: false },
 };
 
 export const CERTIFICATE_KEY_ALGORITHMS = ['EC-P256', 'EC-P384', 'RSA-2048', 'RSA-3072', 'RSA-4096'] as const;
