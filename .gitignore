@@ -22,3 +22,7 @@ deploy/k8s/.ci-*/
 
 # Development mTLS certificates (npm run tls:dev-certs)
 deploy/compose/tls/
+
+# Python
+__pycache__/
+*.pyc
