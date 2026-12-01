@@ -13,3 +13,4 @@ export * from './cms';
 export * from './rotation';
 export * from './database-errors';
 export * from './secrets';
+export * from './workload-identity';

@@ -156,7 +156,17 @@ export function SecretApprovalsPage() {
                   ),
                 hideBelow: 'lg',
               },
-              { key: 'reason', header: 'Reason (from the agent)', cell: (r) => <span className="block max-w-xs break-words text-slate-600">{r.reason || '—'}</span>, hideBelow: 'md' },
+              {
+                key: 'reason',
+                header: 'Reason (from the agent)',
+                cell: (r) => (
+                  <span className="block max-w-xs break-words text-slate-600">
+                    {r.reason || '—'}
+                    <span className="mt-0.5 block text-[11px] text-slate-500">{r.policy ? `Held by policy "${r.policy.name}"` : 'Held by its grant'}</span>
+                  </span>
+                ),
+                hideBelow: 'md',
+              },
               {
                 key: 'when',
                 header: 'Requested / expires',

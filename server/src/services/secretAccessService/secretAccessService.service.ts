@@ -15,15 +15,16 @@ import {
   type SecretSelector,
 } from '@token-vault/shared';
 import { db, transaction } from '../../databases/client';
-import { AgentEntity, SecretAccessGrantEntity, SecretEntity, SecretLeaseEntity, SecretRetrievalApprovalEntity, SecretVersionEntity } from '../../entities';
+import { AgentEntity, PolicyEntity, SecretAccessGrantEntity, SecretEntity, SecretLeaseEntity, SecretRetrievalApprovalEntity, SecretVersionEntity } from '../../entities';
 import { HttpError, badRequest, conflict, forbidden, notFound } from '../../lib/errors';
 import { newId, requestId as newRequestId } from '../../lib/ids';
 import { ipAllowed } from '../../lib/net';
-import { agentRepo, orgRepo, webhookRepo } from '../../store/repos';
+import { agentRepo, orgRepo, policyRepo, webhookRepo } from '../../store/repos';
 import type { AgentRecord } from '../../store/types';
 import { recordEvent, userActor, type Actor } from '../auditService/auditService.service';
 import type { OrgContext } from '../baseService';
 import { authenticateCaller } from '../brokerService/brokerService.service';
+import { secretPolicyDecision, type SecretPolicyDecision } from '../policyEngine/engine';
 import { effectiveStatus, keyOperationsOf } from '../secretService/secretService.service';
 import { getSecretType, loadCustomTypes } from '../secretTypeService/registry';
 import SecretLeaseService from '../secretLeaseService/secretLeaseService.service';
@@ -218,9 +219,12 @@ export default class SecretAccessService {
   private async approvalViews(rows: SecretRetrievalApprovalEntity[]): Promise<SecretRetrievalApprovalView[]> {
     const agents = rows.length ? await db.findBy(AgentEntity, { id: In([...new Set(rows.map((r) => r.agentId))]) }) : [];
     const secrets = rows.length ? await db.findBy(SecretEntity, { id: In([...new Set(rows.map((r) => r.secretId))]) }) : [];
+    const policyIds = [...new Set(rows.map((r) => r.policyId).filter((x): x is string => !!x))];
+    const policies = policyIds.length ? await db.findBy(PolicyEntity, { id: In(policyIds) }) : [];
     return rows.map((r) => ({
       id: r.id,
       grantId: r.grantId,
+      policy: r.policyId ? { id: r.policyId, name: policies.find((p) => p.id === r.policyId)?.name ?? 'Deleted policy' } : null,
       agent: { id: r.agentId, name: agents.find((a) => a.id === r.agentId)?.name ?? 'Deleted agent' },
       secret: { id: r.secretId, name: secrets.find((s) => s.id === r.secretId)?.name ?? 'Deleted secret' },
       version: r.version,
@@ -313,6 +317,14 @@ export default class SecretAccessService {
     return [...grants].sort((a, b) => Number(!a.secretId) - Number(!b.secretId) || Number(a.requireApproval) - Number(b.requireApproval))[0] ?? null;
   }
 
+  /** The organization's secret policies applied to this request (spec 4.9.9). */
+  private async secretPolicies(agent: AgentRecord, s: SecretEntity, operation: string, request: { reason: string; version: number | null; fields: string[] }, sourceIp: string): Promise<SecretPolicyDecision> {
+    const policies = await policyRepo.listPolicies(agent.organizationId, db, 'secret');
+    if (!policies.length) return { deny: null, approval: null, allow: [] };
+    const category = getSecretType(s.typeKey, s.organizationId)?.category ?? '';
+    return secretPolicyDecision(policies, { agent, operation, secret: { name: s.name, project: s.project, workspace: s.workspace, environment: s.environment, typeKey: s.typeKey, category, tags: s.tags }, request, sourceIp, now: Date.now() });
+  }
+
   /**
    * POST /agent/v1/secret/retrieve. Body: `{ secret_id }` or `{ name, project?, workspace?, environment? }`,
    * plus `version?`, `fields?`, `reason?`, `approval_id?`. Checks, in order: the agent's key and
@@ -336,7 +348,7 @@ export default class SecretAccessService {
     const reason = str(b.reason, 300);
 
     let secret: SecretEntity | null = null;
-    const deny = async (status: number, code: string, message: string): Promise<never> => {
+    const deny = async (status: number, code: string, message: string, extra: Record<string, unknown> = {}): Promise<never> => {
       await recordEvent({
         orgId: agent.organizationId,
         actor,
@@ -344,7 +356,7 @@ export default class SecretAccessService {
         target: secret ? { type: 'secret', id: secret.id, name: secret.name } : { type: 'secret', id: str(b.secret_id) || 'unknown', name: str(b.name) || 'unknown' },
         outcome: 'DENIED',
         severity: ['AGENT_DISABLED', 'EMERGENCY_STOP', 'SECRET_ACCESS_DENIED'].includes(code) ? 'critical' : 'warning',
-        metadata: { reasonCode: code, requestId, sourceIp: input.sourceIp, version, fieldsRequested: requested ?? 'all' },
+        metadata: { reasonCode: code, requestId, sourceIp: input.sourceIp, version, fieldsRequested: requested ?? 'all', ...extra },
       });
       throw new SecretAccessError(status, code, message);
     };
@@ -407,9 +419,14 @@ export default class SecretAccessService {
     if (!v) throw new SecretAccessError(404, 'SECRET_VERSION_NOT_FOUND', `Version ${versionNo} does not exist`);
     if (v.state === 'DESTROYED' || !v.valueRef) await deny(410, 'SECRET_VERSION_DESTROYED', `Version ${v.version} was destroyed`);
 
+    // Secret policies narrow what the grant allows: deny, or hold for a human.
+    const policy = await this.secretPolicies(agent, s, leasing ? 'lease' : 'retrieve', { reason, version, fields }, input.sourceIp);
+    if (policy.deny) await deny(403, 'POLICY_DENIED', `Policy "${policy.deny.name}" denies this request`, { policyId: policy.deny.id, policyName: policy.deny.name });
+    const policyRefs = policy.allow.length ? { allowPolicies: policy.allow } : {};
+
     // Approval: the exact request (agent, secret, version, fields), once, within 15 minutes.
     let approvalId: string | null = null;
-    if (g.requireApproval) {
+    if (g.requireApproval || policy.approval) {
       const same = (a: SecretRetrievalApprovalEntity) => (a.operation ?? 'retrieve') === (leasing ? 'lease' : 'retrieve') && a.agentId === agent.id && a.secretId === s.id && a.grantId === g.id && (a.version ?? null) === version && JSON.stringify([...a.fields].sort()) === JSON.stringify([...fields].sort());
       const given = str(b.approval_id);
       if (given) {
@@ -422,12 +439,13 @@ export default class SecretAccessService {
         approvalId = a!.id;
       } else {
         const t = now();
-        const pending = Object.assign(new SecretRetrievalApprovalEntity(), { id: newId('sapr'), organizationId: agent.organizationId, grantId: g.id, agentId: agent.id, secretId: s.id, version, fields, operation: leasing ? ('lease' as const) : ('retrieve' as const), inputDigest: null, reason, status: 'PENDING' as const, requestedAt: t, expiresAt: new Date(Date.now() + APPROVAL_TTL_MS).toISOString(), decidedBy: null, decidedByName: null, decidedAt: null, note: '', usedAt: null });
+        const pending = Object.assign(new SecretRetrievalApprovalEntity(), { id: newId('sapr'), organizationId: agent.organizationId, grantId: g.id, policyId: g.requireApproval ? null : policy.approval!.id, agentId: agent.id, secretId: s.id, version, fields, operation: leasing ? ('lease' as const) : ('retrieve' as const), inputDigest: null, reason, status: 'PENDING' as const, requestedAt: t, expiresAt: new Date(Date.now() + APPROVAL_TTL_MS).toISOString(), decidedBy: null, decidedByName: null, decidedAt: null, note: '', usedAt: null });
         await transaction(async (ex) => {
           await ex.insert(SecretRetrievalApprovalEntity, pending);
-          await recordEvent({ orgId: agent.organizationId, actor, eventType: 'secret.retrieval_held', target: { type: 'secret', id: s.id, name: s.name }, metadata: { approvalId: pending.id, grantId: g.id, version, fieldsRequested: fields, reason, requestId } }, ex);
+          await recordEvent({ orgId: agent.organizationId, actor, eventType: 'secret.retrieval_held', target: { type: 'secret', id: s.id, name: s.name }, metadata: { approvalId: pending.id, grantId: g.id, ...(pending.policyId ? { policyId: pending.policyId, policyName: policy.approval!.name } : {}), version, fieldsRequested: fields, reason, requestId } }, ex);
         });
-        return { status: 202, body: { approval_id: pending.id, status: 'PENDING', expires_at: pending.expiresAt, decision_code: 'APPROVAL_REQUIRED', reason: 'This grant requires a human to approve each retrieval; retry with approval_id once approved' } };
+        const why = g.requireApproval ? 'This grant requires a human to approve each retrieval' : `Policy "${policy.approval!.name}" requires a human to approve this request`;
+        return { status: 202, body: { approval_id: pending.id, status: 'PENDING', expires_at: pending.expiresAt, decision_code: 'APPROVAL_REQUIRED', reason: `${why}; retry with approval_id once approved` } };
       }
     }
 
@@ -468,7 +486,7 @@ export default class SecretAccessService {
           actor,
           eventType: v.state === 'ACTIVE' ? 'secret.retrieved' : 'secret.version_retrieved',
           target: { type: 'secret', id: s.id, name: s.name },
-          metadata: { version: v.version, fingerprint: v.fingerprint, grantId: g.id, fieldsRequested: fields, reason, requestId, sourceIp: input.sourceIp, ...(approvalId ? { approvalId } : {}) },
+          metadata: { version: v.version, fingerprint: v.fingerprint, grantId: g.id, fieldsRequested: fields, reason, requestId, sourceIp: input.sourceIp, ...(approvalId ? { approvalId } : {}), ...policyRefs },
         },
         ex,
       );
@@ -501,7 +519,7 @@ export default class SecretAccessService {
     for (const k of ['data', 'signature', 'mac', 'ciphertext', 'aad']) if ((blob(k)?.length ?? 0) > 120_000) throw new SecretAccessError(413, 'KEY_INPUT_TOO_LARGE', `${k} is too large (at most 64 KiB once decoded)`);
 
     let secret: SecretEntity | null = null;
-    const deny = async (status: number, code: string, message: string): Promise<never> => {
+    const deny = async (status: number, code: string, message: string, extra: Record<string, unknown> = {}): Promise<never> => {
       await recordEvent({
         orgId: agent.organizationId,
         actor,
@@ -509,7 +527,7 @@ export default class SecretAccessService {
         target: secret ? { type: 'secret', id: secret.id, name: secret.name } : { type: 'secret', id: str(b.secret_id) || 'unknown', name: str(b.name) || 'unknown' },
         outcome: 'DENIED',
         severity: ['AGENT_DISABLED', 'EMERGENCY_STOP', 'SECRET_ACCESS_DENIED'].includes(code) ? 'critical' : 'warning',
-        metadata: { reasonCode: code, requestId, sourceIp: input.sourceIp, operation: op },
+        metadata: { reasonCode: code, requestId, sourceIp: input.sourceIp, operation: op, ...extra },
       });
       throw new SecretAccessError(status, code, message);
     };
@@ -559,8 +577,11 @@ export default class SecretAccessService {
     const call = { operation: op, version: v.version, ...(algorithm ? { algorithm } : {}), ...Object.fromEntries(['data', 'signature', 'mac', 'ciphertext', 'aad'].filter((k) => blob(k) !== undefined).map((k) => [k, blob(k)])) };
     const inputDigest = createHash('sha256').update(JSON.stringify(call)).digest('hex');
 
+    const policy = await this.secretPolicies(agent, s, op, { reason, version: v.version, fields: [] }, input.sourceIp);
+    if (policy.deny) await deny(403, 'POLICY_DENIED', `Policy "${policy.deny.name}" denies this request`, { policyId: policy.deny.id, policyName: policy.deny.name });
+
     let approvalId: string | null = null;
-    if (grant.requireApproval) {
+    if (grant.requireApproval || policy.approval) {
       const given = str(b.approval_id);
       if (given) {
         const a = await db.findOneBy(SecretRetrievalApprovalEntity, { id: given, organizationId: agent.organizationId });
@@ -572,12 +593,13 @@ export default class SecretAccessService {
         approvalId = a!.id;
       } else {
         const t = now();
-        const pending = Object.assign(new SecretRetrievalApprovalEntity(), { id: newId('sapr'), organizationId: agent.organizationId, grantId: grant.id, agentId: agent.id, secretId: s.id, version: v.version, fields: [], operation: op, inputDigest, reason, status: 'PENDING' as const, requestedAt: t, expiresAt: new Date(Date.now() + APPROVAL_TTL_MS).toISOString(), decidedBy: null, decidedByName: null, decidedAt: null, note: '', usedAt: null });
+        const pending = Object.assign(new SecretRetrievalApprovalEntity(), { id: newId('sapr'), organizationId: agent.organizationId, grantId: grant.id, policyId: grant.requireApproval ? null : policy.approval!.id, agentId: agent.id, secretId: s.id, version: v.version, fields: [], operation: op, inputDigest, reason, status: 'PENDING' as const, requestedAt: t, expiresAt: new Date(Date.now() + APPROVAL_TTL_MS).toISOString(), decidedBy: null, decidedByName: null, decidedAt: null, note: '', usedAt: null });
         await transaction(async (ex) => {
           await ex.insert(SecretRetrievalApprovalEntity, pending);
           await recordEvent({ orgId: agent.organizationId, actor, eventType: 'secret.retrieval_held', target: { type: 'secret', id: s.id, name: s.name }, metadata: { approvalId: pending.id, grantId: grant.id, version: v.version, operation: op, inputDigest, reason, requestId } }, ex);
         });
-        return { status: 202, body: { approval_id: pending.id, status: 'PENDING', expires_at: pending.expiresAt, decision_code: 'APPROVAL_REQUIRED', reason: `This grant requires a human to approve each ${op}; retry the same request with approval_id once approved` } };
+        const why = grant.requireApproval ? `This grant requires a human to approve each ${op}` : `Policy "${policy.approval!.name}" requires a human to approve this ${op}`;
+        return { status: 202, body: { approval_id: pending.id, status: 'PENDING', expires_at: pending.expiresAt, decision_code: 'APPROVAL_REQUIRED', reason: `${why}; retry the same request with approval_id once approved` } };
       }
     }
 
@@ -610,7 +632,7 @@ export default class SecretAccessService {
           actor,
           eventType: 'secret.key_used',
           target: { type: 'secret', id: s.id, name: s.name },
-          metadata: { operation: op, version: v.version, algorithm: res.body.algorithm, ...(res.body.valid !== undefined ? { valid: res.body.valid } : {}), grantId: grant.id, reason, requestId, sourceIp: input.sourceIp, ...(approvalId ? { approvalId } : {}) },
+          metadata: { operation: op, version: v.version, algorithm: res.body.algorithm, ...(res.body.valid !== undefined ? { valid: res.body.valid } : {}), grantId: grant.id, reason, requestId, sourceIp: input.sourceIp, ...(approvalId ? { approvalId } : {}), ...(policy.allow.length ? { allowPolicies: policy.allow } : {}) },
         },
         ex,
       );

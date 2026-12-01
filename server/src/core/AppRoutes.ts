@@ -23,6 +23,7 @@ export enum APP_ROUTES {
   ACCESS_REVIEW = '/accessReview',
   POLICY = '/policy',
   USER_ISSUER = '/userIssuer',
+  WORKLOAD_IDENTITY = '/workloadIdentity',
   DELEGATION = '/delegation',
   SESSION = '/session',
   SLACK_SETTINGS = '/slackSettings',
@@ -40,6 +41,7 @@ export enum AGENT_ROUTES {
   APPROVAL = '/approval',
   DELEGATION = '/delegation',
   SECRET = '/secret',
+  AUTH = '/auth',
 }
 
 export enum SUCCESSMSG {

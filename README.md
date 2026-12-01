@@ -194,7 +194,8 @@ token-vault/
 ├── package.json              npm workspaces + root scripts
 ├── scripts/setup.mjs         generates server/.env, webhook/.env and cms/api/.env (random secrets, CMS signing key)
 ├── shared/                   @token-vault/shared: domain types, provider definitions (GitHub), RBAC matrix, decision codes
-├── sdk/                      @token-vault/sdk: TypeScript client for the agent API (typed errors, key never logged)
+├── sdk/                      @token-vault/sdk: TypeScript client for the agent API (typed errors, key never logged, workload sign-in, token-vault-inject)
+├── sdk-python/               token-vault: Python client (standard library only): secrets, leases, keys, brokered requests, workload sign-in, injector
 ├── mcp/                      Token Vault MCP server (stdio): brokered GitHub tools, plus typed tools generated from the catalog for every granted application
 ├── server/                   Control plane, structured per docs/fileStructure.md (Express + TypeORM)
 │   ├── src/
@@ -308,6 +309,8 @@ token-vault/
 | `NOTIFICATION_INTERVAL_MS` | How often queued secret notifications are sent (default 5000; `0` turns sending off) |
 | `SECRET_EXPORT_ENABLED` | `true` allows exporting secret values (default `false`). Even then each export needs `secret:export`, another member's approval, and a passphrase that encrypts the file; open it with `node scripts/decrypt-export.mjs` |
 | `SMTP_URL` / `SMTP_FROM` | Email for secret notifications: an `smtp://` or `smtps://` URL (credentials in the URL) and the sender. Unset: email channels fail with "Email is not configured" |
+| `WORKLOAD_JWKS_ALLOWED_HOSTS` | Hosts the control plane may fetch a workload identity's JWKS from, comma-separated (`*.suffix` allowed). Default: GitHub Actions, GitLab, EKS (`*.amazonaws.com`), GKE, Google, AKS and Microsoft Entra. Empty: only pasted keys. Private and loopback addresses are refused unless `WORKLOAD_JWKS_ALLOW_PRIVATE=true` (development and tests only) |
+| `WORKLOAD_LOGIN_RATE_PER_MINUTE` | Workload sign-ins accepted per source address and minute (default 60) |
 | `CMS_CATALOG_URL` | Provider CMS catalog (`http://localhost:4200/catalog/v1`). Optional: without it only the bundled definitions are used |
 | `CMS_PUBLIC_KEY` / `CMS_PUBLIC_KEY_FILE` | Pinned Ed25519 public key(s) of the CMS (PEM; `\n` escapes allowed; several concatenated during a key rotation). Required with `CMS_CATALOG_URL`; written by `npm run setup` |
 | `CMS_POLL_INTERVAL_MS` | Catalog polling interval (default 30000) |

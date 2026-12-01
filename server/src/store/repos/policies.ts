@@ -1,10 +1,11 @@
-import type { Policy } from '@token-vault/shared';
+import type { Policy, PolicyTarget } from '@token-vault/shared';
 import { db, type Executor } from '../../databases/client';
 import { PolicyEntity } from '../../entities';
 import { insertRow, oneBy, updateRow } from './orm';
 
-export async function listPolicies(organizationId: string, ex: Executor = db): Promise<Policy[]> {
-  return ex.find(PolicyEntity, { where: { organizationId }, order: { priority: 'ASC', createdAt: 'ASC' } });
+/** The organization's policies for one target (default: integration requests, which the broker evaluates). */
+export async function listPolicies(organizationId: string, ex: Executor = db, target: PolicyTarget = 'integration'): Promise<Policy[]> {
+  return ex.find(PolicyEntity, { where: { organizationId, target }, order: { priority: 'ASC', createdAt: 'ASC' } });
 }
 
 export async function getPolicy(organizationId: string, id: string, ex: Executor = db): Promise<Policy | null> {

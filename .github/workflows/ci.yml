@@ -45,6 +45,8 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - name: Python SDK tests (standard library only)
+        run: python3 -W error::ResourceWarning -m unittest discover -s sdk-python/tests -v
       - run: npm run build
 
   e2e:
@@ -194,7 +196,7 @@ jobs:
             mkdir -p deploy/k8s/.ci-$c
             printf 'apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources: [../overlays/external-secrets]\ncomponents: [../components/%s]\n' $c > deploy/k8s/.ci-$c/kustomization.yaml
           done
-          for o in deploy/k8s/overlays/external-secrets deploy/k8s/overlays/local deploy/k8s/.ci-aws-kms deploy/k8s/.ci-vault-transit deploy/k8s/.ci-mtls examples/kubernetes/k8s/overlays/vault examples/kubernetes/k8s/overlays/local; do
+          for o in deploy/k8s/overlays/external-secrets deploy/k8s/overlays/local deploy/k8s/.ci-aws-kms deploy/k8s/.ci-vault-transit deploy/k8s/.ci-mtls examples/kubernetes/k8s/overlays/vault examples/kubernetes/k8s/overlays/local examples/kubernetes/k8s/overlays/token-vault; do
             echo "== $o"
             kubectl kustomize "$o" > rendered.yaml
             ./kubeconform -strict -summary -kubernetes-version 1.31.0 -schema-location default \

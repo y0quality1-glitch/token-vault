@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Pencil, Plus, ScrollText, Trash2 } from 'lucide-react';
-import { ARGUMENT_OPERATORS, PERMISSIONS, USER_ARGUMENT_FIELDS, describeArgument, scopeSelectors, type Agent, type ArgumentCondition, type ArgumentOperator, type Integration, type Policy, type PolicyConditions, type PolicyEffect } from '@token-vault/shared';
+import { ARGUMENT_OPERATORS, PERMISSIONS, SECRET_ARGUMENT_FIELDS, SECRET_POLICY_OPERATIONS, USER_ARGUMENT_FIELDS, describeArgument, scopeSelectors, type Agent, type ArgumentCondition, type ArgumentOperator, type Integration, type Policy, type PolicyConditions, type PolicyEffect, type PolicyTarget } from '@token-vault/shared';
 import { getOperation, getProvider, useProviders } from '@/lib/providers';
 import { OperationPicker, selectorLabel } from '@/components/policy/OperationPicker';
 import { SearchSelect } from '@/components/policy/SearchSelect';
@@ -19,6 +19,12 @@ import { PageHeader } from '@/components/ui/navigation';
 import { useToast } from '@/components/ui/toast';
 import { AGENT_TYPE_LABELS, splitList } from '@/lib/utils';
 
+const SECRET_EVALUATION = ['Authenticate the agent (key or workload session)', 'Agent is active (and no emergency stop)', 'A grant covers the secret (default deny)', 'Source IP restriction (grant + agent)', 'Secret state and expiry', 'Version and fields the grant allows', 'Deny policies on secrets', 'Human approval (the grant, or a Require approval policy)', 'Read from the customer webhook; every decision audited'];
+
+/** A policy's operation, for display: secret operations by their label. */
+const operationLabel = (o: string) => SECRET_POLICY_OPERATIONS.find((x) => x.id === o)?.label ?? (o === '*' ? 'Any operation' : selectorLabel(o));
+const targetOf = (p: Policy): PolicyTarget => p.target ?? 'integration';
+
 const EVALUATION = ['Authenticate caller', 'Verify agent is active (and no emergency stop)', 'Explicit DENY policies (precedence over allow)', 'Grant exists and is active', 'Grant validity period', 'Integration is active', 'Operation in grant scopes', 'Resource restrictions', 'Acting user (the grant allows it, within the user token permissions)', 'Delegation limits (sub-agents: only what was delegated)', 'Rate limit and budgets', 'Source IP restriction', 'Human approval (Require approval policies)', 'Deny by default if any check fails'];
 
 const EFFECTS: Record<PolicyEffect, { label: string; tone: 'red' | 'green' | 'amber' | 'violet' }> = {
@@ -35,11 +41,13 @@ export function PoliciesPage() {
   const agents = usePost<{ items: Agent[] }>('/agent/getall');
   const integrations = usePost<{ items: Integration[] }>('/integration/getall');
   const [editing, setEditing] = useState<Policy | 'new' | null>(null);
+  const [target, setTarget] = useState<PolicyTarget>('integration');
   const manage = can(PERMISSIONS.POLICY_MANAGE);
+  const rows = data?.items.filter((p) => targetOf(p) === target);
 
-  function describeConditions(c: PolicyConditions) {
+  function describeConditions(c: PolicyConditions, secret = false) {
     const who = c.agentSelector.type === 'any' ? 'Any agent' : c.agentSelector.type === 'agentType' ? AGENT_TYPE_LABELS[c.agentSelector.value as keyof typeof AGENT_TYPE_LABELS] ?? c.agentSelector.value : agents.data?.items.find((a) => a.id === c.agentSelector.value)?.name ?? c.agentSelector.value;
-    const what = c.integrationSelector.type === 'any' ? 'any integration' : c.integrationSelector.type === 'provider' ? `provider ${c.integrationSelector.value}` : integrations.data?.items.find((i) => i.id === c.integrationSelector.value)?.displayName ?? c.integrationSelector.value;
+    const what = secret ? 'secrets' : c.integrationSelector.type === 'any' ? 'any integration' : c.integrationSelector.type === 'provider' ? `provider ${c.integrationSelector.value}` : integrations.data?.items.find((i) => i.id === c.integrationSelector.value)?.displayName ?? c.integrationSelector.value;
     return `${who} · ${what}${c.environment !== 'any' ? ` · ${c.environment}` : ''}${c.timeWindow ? ` · ${String(c.timeWindow.startHour).padStart(2, '0')}:00–${String(c.timeWindow.endHour).padStart(2, '0')}:00 UTC` : ''}${c.sourceCidrs?.length ? ` · from ${c.sourceCidrs.join(', ')}` : ''}${c.arguments?.length ? ` · when ${c.arguments.map(describeArgument).join(' and ')}` : ''}`;
   }
 
@@ -58,7 +66,7 @@ export function PoliciesPage() {
     <div className="space-y-6">
       <PageHeader
         title="Policies"
-        description="Simple organization-wide rules evaluated on every agent request, in addition to grants."
+        description="Organization-wide rules evaluated on every agent request, in addition to grants: requests through integrations, and requests for secrets."
         breadcrumbs={[{ label: 'Access Management' }, { label: 'Policies' }]}
         actions={
           manage && (
@@ -68,16 +76,31 @@ export function PoliciesPage() {
           )
         }
       />
+      <Segmented
+        label="Policies for"
+        value={target}
+        options={[
+          { value: 'integration', label: `Integration requests${data ? ` (${data.items.filter((p) => targetOf(p) === 'integration').length})` : ''}` },
+          { value: 'secret', label: `Secrets${data ? ` (${data.items.filter((p) => targetOf(p) === 'secret').length})` : ''}` },
+        ]}
+        onChange={(v) => setTarget(v as PolicyTarget)}
+      />
       <div className="grid gap-6 xl:grid-cols-[1fr_20rem]">
         {error ? (
           <ErrorState error={error} onRetry={reload} />
         ) : (
           <Card>
             <DataTable
-              rows={data?.items}
+              rows={rows}
               loading={loading}
               rowKey={(p) => p.id}
-              empty={<EmptyState icon={<ScrollText className="h-5 w-5" />} title="No policies" description="Grants alone govern access. Add explicit DENY rules for guardrails." />}
+              empty={
+                target === 'secret' ? (
+                  <EmptyState icon={<ScrollText className="h-5 w-5" />} title="No secret policies" description="Secret access grants alone decide. Add rules on the secret's project, environment, tags or type, the request, the time or the source to deny or require approval." />
+                ) : (
+                  <EmptyState icon={<ScrollText className="h-5 w-5" />} title="No policies" description="Grants alone govern access. Add explicit DENY rules for guardrails." />
+                )
+              }
               columns={[
                 { key: 'prio', header: 'Priority', cell: (p) => <span className="font-mono text-xs text-slate-600">{p.priority}</span> },
                 {
@@ -86,7 +109,7 @@ export function PoliciesPage() {
                   cell: (p) => (
                     <div className="max-w-md">
                       <p className="font-medium text-slate-900">{p.name}</p>
-                      <p className="text-xs text-slate-500">{describeConditions(p.conditions)}</p>
+                      <p className="text-xs text-slate-500">{describeConditions(p.conditions, targetOf(p) === 'secret')}</p>
                       {p.effect === 'FILTER' && p.responseFilter && <p className="text-xs text-violet-700">{describeFilter(p.responseFilter)}</p>}
                     </div>
                   ),
@@ -99,7 +122,7 @@ export function PoliciesPage() {
                     <div className="flex max-w-xs flex-wrap gap-1">
                       {p.conditions.operations.map((o) => (
                         <Badge key={o} tone={o.includes('destructive') ? 'red' : 'gray'}>
-                          {selectorLabel(o)}
+                          {operationLabel(o)}
                         </Badge>
                       ))}
                     </div>
@@ -123,10 +146,10 @@ export function PoliciesPage() {
         )}
         <div className="space-y-4">
           <Card>
-            <CardHeader title="Deterministic evaluation order" />
+            <CardHeader title={target === 'secret' ? 'Order of checks for secrets' : 'Deterministic evaluation order'} />
             <CardBody>
               <ol className="space-y-1.5 text-sm">
-                {EVALUATION.map((s, i) => (
+                {(target === 'secret' ? SECRET_EVALUATION : EVALUATION).map((s, i) => (
                   <li key={s} className="flex gap-2">
                     <span className="w-5 shrink-0 text-right font-mono text-xs leading-5 text-slate-400">{i + 1}.</span>
                     <span className="text-slate-700">{s}</span>
@@ -136,9 +159,15 @@ export function PoliciesPage() {
             </CardBody>
           </Card>
           <Callout tone="security">ALLOW policies never replace a grant: they are recorded as matched rules for traceability. The matched rule and decision reason are recorded without any secret values.</Callout>
-          <Callout tone="info" title="Filter responses">
-            Never changes the decision: for allowed requests, it masks or removes sensitive values and checks for prompt injection in the result, in your webhook, before the agent sees it.
-          </Callout>
+          {target === 'secret' ? (
+            <Callout tone="info" title="Secret policies">
+              They narrow what secret access grants allow, for retrievals, leases and key operations: for example, deny production values outside office hours, or require a second person when the reason does not mention a deployment.
+            </Callout>
+          ) : (
+            <Callout tone="info" title="Filter responses">
+              Never changes the decision: for allowed requests, it masks or removes sensitive values and checks for prompt injection in the result, in your webhook, before the agent sees it.
+            </Callout>
+          )}
           <Callout tone="info" title="Require approval">
             For requests every other check allows: the request waits until a Security Administrator approves that exact request under <strong>Approvals</strong>. The agent can then run it once, within 15 minutes.
           </Callout>
@@ -146,6 +175,7 @@ export function PoliciesPage() {
       </div>
       <PolicyDialog
         policy={editing}
+        target={editing && editing !== 'new' ? targetOf(editing) : target}
         agents={agents.data?.items ?? []}
         integrations={integrations.data?.items ?? []}
         onClose={() => setEditing(null)}
@@ -158,7 +188,8 @@ export function PoliciesPage() {
   );
 }
 
-function PolicyDialog({ policy, agents, integrations, onClose, onSaved }: { policy: Policy | 'new' | null; agents: Agent[]; integrations: Integration[]; onClose: () => void; onSaved: () => void }) {
+function PolicyDialog({ policy, target, agents, integrations, onClose, onSaved }: { policy: Policy | 'new' | null; target: PolicyTarget; agents: Agent[]; integrations: Integration[]; onClose: () => void; onSaved: () => void }) {
+  const secret = target === 'secret';
   const { operations, providers } = useProviders();
   const toast = useToast();
   const isNew = policy === 'new';
@@ -184,7 +215,7 @@ function PolicyDialog({ policy, agents, integrations, onClose, onSaved }: { poli
   useEffect(() => {
     if (!policy) return;
     if (policy === 'new') {
-      setF((x) => ({ ...x, name: '', description: '', effect: 'DENY', priority: '50', enabled: true, agentType: 'any', agentValue: '', integrationType: 'any', integrationValue: '', operations: [], environment: 'any', useWindow: false, sourceCidrs: '', args: [], filter: EMPTY_DRAFT }));
+      setF((x) => ({ ...x, name: '', description: '', effect: 'DENY', priority: '50', enabled: true, agentType: 'any', agentValue: '', integrationType: 'any', integrationValue: '', operations: secret ? ['*'] : [], environment: 'any', useWindow: false, sourceCidrs: '', args: [], filter: EMPTY_DRAFT }));
     } else {
       const c = policy.conditions;
       setF({
@@ -207,7 +238,7 @@ function PolicyDialog({ policy, agents, integrations, onClose, onSaved }: { poli
         filter: toDraft(policy.responseFilter),
       });
     }
-  }, [policy]);
+  }, [policy, secret]);
   const save = useMutation((body: unknown) => (isNew ? api.post<Policy>('/policy/save', body) : api.post<Policy>('/policy/save', { ...(body as object), id: (policy as Policy).id })));
   const fe = save.fieldErrors;
 
@@ -230,7 +261,7 @@ function PolicyDialog({ policy, agents, integrations, onClose, onSaved }: { poli
       open={!!policy}
       onClose={onClose}
       size="lg"
-      title={isNew ? 'New policy' : 'Edit policy'}
+      title={isNew ? (secret ? 'New secret policy' : 'New policy') : secret ? 'Edit secret policy' : 'Edit policy'}
       footer={
         <>
           <Button variant="outline" onClick={onClose}>
@@ -243,18 +274,19 @@ function PolicyDialog({ policy, agents, integrations, onClose, onSaved }: { poli
                 name: f.name,
                 description: f.description,
                 effect: f.effect,
+                target,
                 priority: Number(f.priority),
                 enabled: f.enabled,
                 conditions: {
                   agentSelector: { type: f.agentType, value: f.agentType === 'any' ? undefined : f.agentValue },
-                  integrationSelector: { type: f.integrationType, value: f.integrationType === 'any' ? undefined : f.integrationValue },
+                  integrationSelector: secret ? { type: 'any' } : { type: f.integrationType, value: f.integrationType === 'any' ? undefined : f.integrationValue },
                   operations: f.operations,
                   environment: f.environment,
                   timeWindow: f.useWindow ? { startHour: Number(f.startHour), endHour: Number(f.endHour) } : null,
                   sourceCidrs: splitList(f.sourceCidrs),
                   arguments: f.args.map(fromRow),
                 },
-                responseFilter: f.effect === 'FILTER' ? fromDraft(f.filter) : null,
+                responseFilter: f.effect === 'FILTER' && !secret ? fromDraft(f.filter) : null,
               });
               if (r) {
                 toast.success(isNew ? 'Policy created' : 'Policy saved', r.name);
@@ -278,21 +310,24 @@ function PolicyDialog({ policy, agents, integrations, onClose, onSaved }: { poli
               <option value="DENY">Deny</option>
               <option value="REQUIRE_APPROVAL">Require approval</option>
               <option value="ALLOW">Allow</option>
-              <option value="FILTER">Filter responses</option>
+              {!secret && <option value="FILTER">Filter responses</option>}
             </Select>
           </Field>
           <Field label="Priority" required error={fe.priority} hint="Lower runs first">
             <Input type="number" value={f.priority} onChange={(e) => setF({ ...f, priority: e.target.value })} />
           </Field>
         </div>
-        {f.effect === 'REQUIRE_APPROVAL' && (
-          <Callout tone="info">Matching requests that every other check allows wait for a human. Approvers see the exact operation, resource and input under Access Management → Approvals.</Callout>
-        )}
-        {f.effect === 'FILTER' && <ResponseFilterEditor value={f.filter} onChange={(filter) => setF({ ...f, filter })} error={fe.responseFilter} />}
+        {f.effect === 'REQUIRE_APPROVAL' &&
+          (secret ? (
+            <Callout tone="info">Matching requests that the grant allows wait for a human, who approves that exact request under Secrets → Retrievals. The agent can then make it once, within 15 minutes.</Callout>
+          ) : (
+            <Callout tone="info">Matching requests that every other check allows wait for a human. Approvers see the exact operation, resource and input under Access Management → Approvals.</Callout>
+          ))}
+        {f.effect === 'FILTER' && !secret && <ResponseFilterEditor value={f.filter} onChange={(filter) => setF({ ...f, filter })} error={fe.responseFilter} />}
         <Field label="Description">
           <Textarea rows={2} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
         </Field>
-        <PolicySummary f={f} agents={agents} integrations={integrations} />
+        <PolicySummary f={f} secret={secret} agents={agents} integrations={integrations} />
         <Section title="Who" hint="Which agents the policy applies to" error={fe['conditions.agentSelector']}>
           <Segmented
             label="Agents"
@@ -326,6 +361,12 @@ function PolicyDialog({ policy, agents, integrations, onClose, onSaved }: { poli
           )}
         </Section>
 
+        {secret ? (
+          <Section title="What" hint="Which requests for secrets" error={fe['conditions.operations']}>
+            <SecretOperations value={f.operations} onChange={(operations) => setF({ ...f, operations })} />
+          </Section>
+        ) : (
+        <>
         <Section title="Where" hint="Which applications or integrations. Choosing one limits the operations below to it." error={fe['conditions.integrationSelector']}>
           <Segmented
             label="Applications"
@@ -358,10 +399,12 @@ function PolicyDialog({ policy, agents, integrations, onClose, onSaved }: { poli
         <Section title="What" hint={application ? `Operations of ${getProvider(application)?.name ?? application}` : 'Operations in any application'} error={fe['conditions.operations']}>
           <OperationPicker key={policy === 'new' ? 'new' : (policy?.id ?? 'none')} value={f.operations} onChange={(operations) => setF({ ...f, operations })} application={application} providers={providers} operations={operations} connected={connected} />
         </Section>
+        </>
+        )}
 
-        <ArgumentRules rows={f.args} onChange={(args) => setF({ ...f, args })} error={fe['conditions.arguments']} />
+        <ArgumentRules rows={f.args} onChange={(args) => setF({ ...f, args })} error={fe['conditions.arguments']} secret={secret} />
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Environment">
+          <Field label={secret ? "Secret's environment" : 'Environment'}>
             <Select value={f.environment} onChange={(e) => setF({ ...f, environment: e.target.value })}>
               <option value="any">Any</option>
               <option value="development">Development</option>
@@ -403,8 +446,30 @@ function fromRow(r: ArgRow): ArgumentCondition {
   return { field: r.field.trim(), op: r.op, value: kind === 'number' ? Number(r.value) : kind === 'list' ? splitList(r.value) : r.value };
 }
 
-function ArgumentRules({ rows, onChange, error }: { rows: ArgRow[]; onChange: (rows: ArgRow[]) => void; error?: string }) {
+function ArgumentRules({ rows, onChange, error, secret = false }: { rows: ArgRow[]; onChange: (rows: ArgRow[]) => void; error?: string; secret?: boolean }) {
   const set = (i: number, patch: Partial<ArgRow>) => onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const listId = secret ? 'secret-argument-fields' : 'argument-fields';
+  if (secret)
+    return (
+      <div className="rounded-lg border border-slate-200 p-3.5">
+        <p className="text-sm font-medium text-slate-800">Conditions on the secret and the request (optional)</p>
+        <p className="text-xs text-slate-500">
+          The policy applies only when every rule holds. Fields: <span className="font-mono">secret.name</span>, <span className="font-mono">secret.project</span>, <span className="font-mono">secret.workspace</span>, <span className="font-mono">secret.environment</span>, <span className="font-mono">secret.type</span>, <span className="font-mono">secret.category</span>, <span className="font-mono">secret.tags</span> (any tag), <span className="font-mono">request.operation</span>, <span className="font-mono">request.reason</span>, <span className="font-mono">request.version</span> (empty: the active one) and <span className="font-mono">request.fields</span>. Text comparisons ignore case.
+        </p>
+        <datalist id={listId}>
+          {SECRET_ARGUMENT_FIELDS.map((x) => (
+            <option key={x} value={x} />
+          ))}
+        </datalist>
+        {error && <p className="mt-2 text-xs text-red-600">{error}</p>}
+        <RuleRows rows={rows} set={set} onChange={onChange} listId={listId} placeholder="secret.tags" />
+        {rows.length < 10 && (
+          <Button className="mt-2" size="sm" variant="outline" onClick={() => onChange([...rows, { field: 'secret.', op: 'equals', value: '' }])}>
+            <Plus className="h-4 w-4" /> Add rule
+          </Button>
+        )}
+      </div>
+    );
   return (
     <div className="rounded-lg border border-slate-200 p-3.5">
       <p className="text-sm font-medium text-slate-800">Argument rules (optional)</p>
@@ -422,10 +487,22 @@ function ArgumentRules({ rows, onChange, error }: { rows: ArgRow[]; onChange: (r
         ))}
       </datalist>
       {error && <p className="mt-2 text-xs text-red-600">{error}</p>}
+      <RuleRows rows={rows} set={set} onChange={onChange} listId={listId} placeholder="input.title" />
+      {rows.length < 10 && (
+        <Button className="mt-2" size="sm" variant="outline" onClick={() => onChange([...rows, { field: 'input.', op: 'contains', value: '' }])}>
+          <Plus className="h-4 w-4" /> Add rule
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function RuleRows({ rows, set, onChange, listId, placeholder }: { rows: ArgRow[]; set: (i: number, patch: Partial<ArgRow>) => void; onChange: (rows: ArgRow[]) => void; listId: string; placeholder: string }) {
+  return (
       <div className="mt-3 space-y-2">
         {rows.map((r, i) => (
           <div key={i} className="grid gap-2 sm:grid-cols-[1fr_13rem_1fr_auto]">
-            <Input aria-label={`Rule ${i + 1} field`} list="argument-fields" className="font-mono text-xs" value={r.field} onChange={(e) => set(i, { field: e.target.value })} placeholder="input.title" />
+            <Input aria-label={`Rule ${i + 1} field`} list={listId} className="font-mono text-xs" value={r.field} onChange={(e) => set(i, { field: e.target.value })} placeholder={placeholder} />
             <Select aria-label={`Rule ${i + 1} operator`} value={r.op} onChange={(e) => set(i, { op: e.target.value as ArgumentOperator })}>
               {ARGUMENT_OPERATORS.map((o) => (
                 <option key={o.op} value={o.op}>
@@ -447,10 +524,21 @@ function ArgumentRules({ rows, onChange, error }: { rows: ArgRow[]; onChange: (r
           </div>
         ))}
       </div>
-      {rows.length < 10 && (
-        <Button className="mt-2" size="sm" variant="outline" onClick={() => onChange([...rows, { field: 'input.', op: 'contains', value: '' }])}>
-          <Plus className="h-4 w-4" /> Add rule
-        </Button>
+  );
+}
+
+/** Secret operations a policy applies to: any, or some. */
+function SecretOperations({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  const any = value.includes('*');
+  return (
+    <div className="space-y-2">
+      <Checkbox checked={any} onChange={(v) => onChange(v ? ['*'] : [])} label="Any request for a secret" />
+      {!any && (
+        <div className="grid gap-1.5 sm:grid-cols-2">
+          {SECRET_POLICY_OPERATIONS.map((o) => (
+            <Checkbox key={o.id} checked={value.includes(o.id)} onChange={(v) => onChange(v ? [...value, o.id] : value.filter((x) => x !== o.id))} label={o.label} />
+          ))}
+        </div>
       )}
     </div>
   );
@@ -505,7 +593,7 @@ interface SummaryInput {
 }
 
 /** The policy in one sentence, updated as it is edited. */
-function PolicySummary({ f, agents, integrations }: { f: SummaryInput; agents: Agent[]; integrations: Integration[] }) {
+function PolicySummary({ f, secret, agents, integrations }: { f: SummaryInput; secret: boolean; agents: Agent[]; integrations: Integration[] }) {
   const decision = { DENY: 'Deny', REQUIRE_APPROVAL: 'Require approval for', ALLOW: 'Record as allowed', FILTER: 'Filter the results of' }[f.effect];
   const who =
     f.agentType === 'any'
@@ -513,9 +601,10 @@ function PolicySummary({ f, agents, integrations }: { f: SummaryInput; agents: A
       : f.agentType === 'agentType'
         ? `every ${AGENT_TYPE_LABELS[f.agentValue as keyof typeof AGENT_TYPE_LABELS] ?? 'agent of a type'}`
         : (agents.find((a) => a.id === f.agentValue)?.name ?? 'a specific agent (choose one)');
-  const what = f.operations.length === 0 ? 'no operations yet' : f.operations.slice(0, 3).map(selectorLabel).join(', ') + (f.operations.length > 3 ? ` and ${f.operations.length - 3} more` : '');
-  const where =
-    f.integrationType === 'any'
+  const what = f.operations.length === 0 ? 'no operations yet' : f.operations.slice(0, 3).map(operationLabel).join(', ') + (f.operations.length > 3 ? ` and ${f.operations.length - 3} more` : '');
+  const where = secret
+    ? 'on secrets'
+    : f.integrationType === 'any'
       ? 'in any application'
       : f.integrationType === 'provider'
         ? f.integrationValue

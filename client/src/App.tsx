@@ -29,6 +29,7 @@ import { SecurityEventsPage } from '@/pages/audit/SecurityEventsPage';
 import { OrganizationSettingsPage } from '@/pages/settings/OrganizationSettingsPage';
 import { MembersPage } from '@/pages/settings/MembersPage';
 import { UserIdentityPage } from '@/pages/settings/UserIdentityPage';
+import { WorkloadIdentityPage } from '@/pages/settings/WorkloadIdentityPage';
 import { SessionDetailPage, SessionsPage } from '@/pages/audit/SessionsPage';
 import { SlackApprovalsPage } from '@/pages/settings/SlackApprovalsPage';
 import { ApiClientsPage } from '@/pages/settings/ApiClientsPage';
@@ -203,6 +204,7 @@ export function App() {
         <Route path="settings/members" element={<MembersPage />} />
         <Route path="settings/api-clients" element={<ApiClientsPage />} />
         <Route path="settings/user-identity" element={<UserIdentityPage />} />
+        <Route path="settings/workload-identity" element={<WorkloadIdentityPage />} />
         <Route path="settings/slack" element={<SlackApprovalsPage />} />
         <Route
           path="settings/notifications"

@@ -1,3 +1,5 @@
+import { WORKLOAD_SESSION_PREFIX } from '@token-vault/shared';
+import { resolveWorkloadSession } from '../workloadIdentityService/workloadIdentityService.service';
 import { z } from 'zod';
 import {
   DECISION_CODES,
@@ -254,6 +256,10 @@ export async function executeAgentRequest(ctx: ExecuteContext): Promise<{ status
       delegation = d.ctx;
       viaDelegation = refOf(d.ctx.delegation);
     }
+  } else if (token.startsWith(WORKLOAD_SESSION_PREFIX)) {
+    // A workload signed in with its platform identity: its session authenticates as the bound agent.
+    const a = await resolveWorkloadSession(token);
+    verified = a ? { agent: a, ok: true, previousKeyExpiresAt: null } : { agent: null, ok: false, previousKeyExpiresAt: null, reason: 'Workload session is invalid, expired or ended; sign in again.' };
   } else {
     verified = await verifyAgentKey(token);
   }
@@ -646,6 +652,8 @@ export async function verifyAgentKey(token: string): Promise<{ agent: AgentRecor
  */
 export async function authenticate(authorization: string | undefined, onPreviousKey?: (expiresAt: string) => void): Promise<AgentRecord | null> {
   const token = /^Bearer\s+(\S+)$/i.exec(authorization ?? '')?.[1] ?? '';
+  // A workload session (signed in with its platform identity) authenticates as its agent.
+  if (token.startsWith(WORKLOAD_SESSION_PREFIX)) return resolveWorkloadSession(token);
   const v = await verifyAgentKey(token);
   if (!v.ok || !v.agent) return null;
   if (v.previousKeyExpiresAt) onPreviousKey?.(v.previousKeyExpiresAt);

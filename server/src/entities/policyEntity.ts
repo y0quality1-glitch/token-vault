@@ -1,5 +1,5 @@
 import { BaseEntity, Column, Entity, PrimaryColumn } from 'typeorm';
-import type { PolicyConditions, PolicyEffect, ResponseFilter } from '@token-vault/shared';
+import type { PolicyConditions, PolicyEffect, PolicyTarget, ResponseFilter } from '@token-vault/shared';
 import { tsColumn } from './columns';
 
 /** Table `policies` (see the baseline migration for constraints, indexes and triggers). */
@@ -19,6 +19,10 @@ export class PolicyEntity extends BaseEntity {
 
   @Column({ name: 'effect', type: 'text' })
   effect!: PolicyEffect;
+
+  /** Integration requests (the broker) or agent requests for secrets. */
+  @Column({ name: 'target', type: 'text', default: 'integration' })
+  target!: PolicyTarget;
 
   @Column({ name: 'conditions', type: 'jsonb' })
   conditions!: PolicyConditions;

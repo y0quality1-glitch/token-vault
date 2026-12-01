@@ -1,4 +1,4 @@
-import type { ArgumentCondition, ArgumentOperator } from './types';
+import type { ArgumentCondition, ArgumentOperator, PolicyTarget } from './types';
 
 /**
  * Argument rules: conditions on what a request contains (its input and resource fields).
@@ -28,6 +28,14 @@ export const ARGUMENT_OPERATORS: { op: ArgumentOperator; label: string; value: '
  */
 export const ARGUMENT_FIELD = /^((input|resource)\.[a-zA-Z][a-zA-Z0-9_]{0,39}|user\.(sub|email|name|groups|issuer))$/;
 export const USER_ARGUMENT_FIELDS = ['user.sub', 'user.email', 'user.name', 'user.groups', 'user.issuer'] as const;
+
+/**
+ * Fields a secret policy's rules can test (target "secret"): the secret asked for, and the
+ * request. `secret.tags` is a list (a rule holds when any tag satisfies it); `request.operation`
+ * is retrieve, lease, sign, verify, encrypt, decrypt or mac; `request.fields` the fields asked
+ * for (a list); `request.version` the version asked for (empty: the active one).
+ */
+export const SECRET_ARGUMENT_FIELDS = ['secret.name', 'secret.project', 'secret.workspace', 'secret.environment', 'secret.type', 'secret.category', 'secret.tags', 'request.operation', 'request.reason', 'request.version', 'request.fields'] as const;
 export const MAX_PATTERN_LENGTH = 200;
 
 export interface RequestContent {
@@ -35,10 +43,17 @@ export interface RequestContent {
   input: Record<string, unknown>;
   /** The user the agent acts for (absent or null: the agent acts for itself). */
   user?: { sub: string; email?: string | null; name?: string | null; groups: string[]; issuer: string } | null;
+  /** Secret policies: the secret asked for, and what was asked (see SECRET_ARGUMENT_FIELDS). */
+  secret?: Record<string, string | string[]>;
+  request?: Record<string, string | number | string[]>;
 }
 
 function fieldValue(field: string, req: RequestContent): unknown {
-  const [scope, name] = field.split('.', 2) as ['input' | 'resource' | 'user', string];
+  const [scope, name] = field.split('.', 2) as ['input' | 'resource' | 'user' | 'secret' | 'request', string];
+  if (scope === 'secret' || scope === 'request') {
+    const source: Record<string, unknown> = req[scope] ?? {};
+    return Object.prototype.hasOwnProperty.call(source, name) ? source[name] : undefined;
+  }
   if (scope === 'user') {
     const u = req.user;
     if (name === 'groups') return u?.groups ?? [];
@@ -108,9 +123,16 @@ function valueHolds(c: ArgumentCondition, raw: unknown): boolean {
   }
 }
 
-/** Problem with a rule as an administrator wrote it, or null. */
-export function argumentProblem(c: ArgumentCondition): string | null {
-  if (!ARGUMENT_FIELD.test(c.field)) return `"${c.field}" must be input.<name>, resource.<name> or one of ${USER_ARGUMENT_FIELDS.join(', ')}`;
+/**
+ * Problem with a rule as an administrator wrote it, or null. `target`: the policy's target
+ * ("integration": input, resource and user fields; "secret": SECRET_ARGUMENT_FIELDS; "any": either).
+ */
+export function argumentProblem(c: ArgumentCondition, target: PolicyTarget | 'any' = 'integration'): string | null {
+  const forSecret = (SECRET_ARGUMENT_FIELDS as readonly string[]).includes(c.field);
+  const forIntegration = ARGUMENT_FIELD.test(c.field);
+  if (target === 'secret' && !forSecret) return `"${c.field}" must be one of ${SECRET_ARGUMENT_FIELDS.join(', ')}`;
+  if (target === 'integration' && !forIntegration) return `"${c.field}" must be input.<name>, resource.<name> or one of ${USER_ARGUMENT_FIELDS.join(', ')}`;
+  if (target === 'any' && !forSecret && !forIntegration) return `"${c.field}" must be input.<name>, resource.<name>, one of ${USER_ARGUMENT_FIELDS.join(', ')}, or (secret policies) one of ${SECRET_ARGUMENT_FIELDS.join(', ')}`;
   const kind = ARGUMENT_OPERATORS.find((o) => o.op === c.op)?.value;
   if (!kind) return `Unknown operator "${c.op}"`;
   if (kind === 'number' && (typeof c.value !== 'number' || !Number.isFinite(c.value))) return `${c.field}: enter a number`;

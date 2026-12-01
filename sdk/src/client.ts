@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import type { WorkloadLoginResult } from '@token-vault/shared';
 import type { AgentAccessRequestBody, AgentApprovalBody, AgentCapabilitiesBody, AgentDelegationBody, AgentKeyOperationResult, AgentOperationsBody, AgentSecretInfo, AgentSecretLease, AgentSecretRetrieval, ExecuteRequestBody, ExecuteResponseBody } from '@token-vault/shared';
 import { AccessDeniedError, ApprovalRequiredError, AuthenticationError, ExecutionFailedError, ResponseWithheldError, TokenVaultError } from './errors';
 
@@ -9,9 +11,26 @@ export interface TokenVaultOptions {
   baseUrl?: string;
   /**
    * This agent's Token Vault API credential (tvak_…), or a sub-agent's delegation token
-   * (tvdt_…, from delegate()). Default: $TOKEN_VAULT_API_KEY.
+   * (tvdt_…, from delegate()). Default: $TOKEN_VAULT_API_KEY. Leave it out to sign in with a
+   * workload token instead (workloadToken or workloadTokenFile).
    */
   apiKey?: string;
+  /**
+   * Sign in with the identity the platform gives this workload instead of a stored key: a JWT from
+   * an issuer registered under Settings → Workload identity (a GitHub Actions OIDC token, a cloud
+   * identity token), or a function returning a fresh one. The client signs in on first use, signs
+   * in again shortly before its session ends, and once more if Token Vault answers 401.
+   */
+  workloadToken?: UserTokenSource;
+  /**
+   * A file holding the workload token, read again at every sign-in: a Kubernetes projected service
+   * account token (the kubelet refreshes it). Default: $TOKEN_VAULT_WORKLOAD_TOKEN_FILE.
+   */
+  workloadTokenFile?: string;
+  /** When several workload identities trust the same issuer and audience: which one. */
+  workloadIdentityId?: string;
+  /** When the workload is bound to several agents: which one to sign in as. */
+  workloadAgentId?: string;
   /** Request timeout in milliseconds (default 30 000). */
   timeoutMs?: number;
   /** Optional organization slug, used only to attribute failed authentication in the audit log. */
@@ -141,7 +160,14 @@ interface Envelope {
   totalRecords: number;
 }
 
-const KEY_PATTERN = /^tv(ak|dt)_[0-9a-f]{12}_[A-Za-z0-9_-]{20,64}$/;
+const KEY_PATTERN = /^tv(ak|dt|ws)_[0-9a-f]{12}_[A-Za-z0-9_-]{20,64}$/;
+
+/** How the client authenticates: a key, or a workload token exchanged for short-lived sessions (shared by derived clients). */
+type AuthState =
+  | { mode: 'key'; key: string }
+  | { mode: 'workload'; token: () => Promise<string>; identityId?: string; agentId?: string; session: (WorkloadLoginResult & { renewAt: number }) | null; pending: Promise<string> | null };
+
+const AUTH = Symbol('tokenVaultAuth');
 
 /**
  * Client for the Token Vault agent API. The agent authenticates with its own API key;
@@ -216,7 +242,7 @@ const toBase64 = (v: string | Uint8Array) => Buffer.from(typeof v === 'string' ?
 
 export class TokenVault {
   readonly baseUrl: string;
-  readonly #apiKey: string;
+  readonly #auth: AuthState;
   readonly #timeoutMs: number;
   readonly #organization: string | undefined;
   readonly #fetch: typeof fetch;
@@ -229,11 +255,20 @@ export class TokenVault {
   #keyExpiresAt: string | null = null;
 
   constructor(options: TokenVaultOptions = {}) {
+    const shared = (options as { [AUTH]?: AuthState })[AUTH];
     const apiKey = options.apiKey ?? process.env.TOKEN_VAULT_API_KEY ?? '';
-    if (!KEY_PATTERN.test(apiKey)) {
-      throw new AuthenticationError('A Token Vault agent API key (tvak_…) or delegation token (tvdt_…) is required: pass apiKey or set TOKEN_VAULT_API_KEY', { code: 'MISSING_API_KEY' });
+    const tokenFile = options.workloadTokenFile ?? process.env.TOKEN_VAULT_WORKLOAD_TOKEN_FILE ?? '';
+    if (shared) this.#auth = shared;
+    else if (apiKey) {
+      if (!KEY_PATTERN.test(apiKey)) throw new AuthenticationError('Not a Token Vault agent API key (tvak_…), delegation token (tvdt_…) or workload session (tvws_…)', { code: 'MISSING_API_KEY' });
+      this.#auth = { mode: 'key', key: apiKey };
+    } else if (options.workloadToken || tokenFile) {
+      const source = options.workloadToken;
+      const token = source ? async () => (typeof source === 'function' ? await source() : source) : async () => (await readFile(tokenFile, 'utf8')).trim();
+      this.#auth = { mode: 'workload', token, identityId: options.workloadIdentityId, agentId: options.workloadAgentId, session: null, pending: null };
+    } else {
+      throw new AuthenticationError('A Token Vault agent API key (tvak_…) or delegation token (tvdt_…) is required: pass apiKey or set TOKEN_VAULT_API_KEY (or sign in as a workload: workloadToken, workloadTokenFile or TOKEN_VAULT_WORKLOAD_TOKEN_FILE)', { code: 'MISSING_API_KEY' });
     }
-    this.#apiKey = apiKey;
     this.baseUrl = (options.baseUrl ?? process.env.TOKEN_VAULT_URL ?? 'http://localhost:4000').replace(/\/+$/, '');
     this.#timeoutMs = options.timeoutMs ?? 30_000;
     this.#organization = options.organization;
@@ -243,7 +278,61 @@ export class TokenVault {
     this.#sessionId = options.sessionId;
     this.#sessionLabel = options.sessionLabel;
     this.#traceparent = options.traceparent;
-    this.#options = { ...options, apiKey };
+    this.#options = { ...options, [AUTH]: this.#auth } as TokenVaultOptions;
+  }
+
+  /**
+   * Workload mode: signs in now (normally done on first use) and returns the session: the agent
+   * the workload is bound to and when the session ends. Throws AuthenticationError when the token
+   * is refused (invalid, not bound, agent disabled).
+   */
+  async signIn(): Promise<Omit<WorkloadLoginResult, 'access_token'>> {
+    if (this.#auth.mode !== 'workload') throw new TokenVaultError('signIn() is for workload identity; this client uses an API key', { code: 'NOT_A_WORKLOAD' });
+    await this.#credential(true);
+    const { access_token: _t, renewAt: _r, ...info } = this.#auth.session!;
+    return info;
+  }
+
+  /** The credential to send: the key, or a current workload session (signing in when needed). */
+  async #credential(force = false): Promise<string> {
+    const a = this.#auth;
+    if (a.mode === 'key') return a.key;
+    if (!force && a.session && Date.now() < a.session.renewAt) return a.session.access_token;
+    a.pending ??= this.#workloadSignIn(a).finally(() => (a.pending = null));
+    return a.pending;
+  }
+
+  async #workloadSignIn(a: Extract<AuthState, { mode: 'workload' }>): Promise<string> {
+    let token: string;
+    try {
+      token = await a.token();
+    } catch (e) {
+      throw new AuthenticationError(`Cannot read the workload token: ${(e as Error).message}`, { code: 'WORKLOAD_TOKEN_UNREADABLE' });
+    }
+    let res: Response;
+    try {
+      res = await this.#fetch(`${this.baseUrl}/agent/v1/auth/workload`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ token, ...(a.identityId ? { identity_id: a.identityId } : {}), ...(a.agentId ? { agent_id: a.agentId } : {}) }),
+        signal: AbortSignal.timeout(this.#timeoutMs),
+      });
+    } catch (e) {
+      const timeout = (e as Error).name === 'TimeoutError';
+      throw new TokenVaultError(timeout ? `Token Vault did not respond within ${this.#timeoutMs} ms` : `Cannot reach Token Vault at ${this.baseUrl}`, { code: timeout ? 'TIMEOUT' : 'NETWORK_ERROR' });
+    }
+    const env = await this.#envelope(res);
+    if (!res.ok || !env?.details) {
+      const message = env?.error || `Workload sign-in failed (HTTP ${res.status})`;
+      const code = env?.code ?? 'WORKLOAD_SIGN_IN_FAILED';
+      if (res.status === 401 || res.status === 403) throw new AuthenticationError(message, { code, httpStatus: res.status });
+      throw new TokenVaultError(message, { code, httpStatus: res.status });
+    }
+    const s = env.details as WorkloadLoginResult;
+    // Sign in again when a fifth of the session is left (at least 30 s before it ends).
+    const ms = Date.parse(s.expires_at) - Date.now();
+    a.session = { ...s, renewAt: Date.now() + Math.max(0, ms - Math.max(30_000, ms / 5)) };
+    return s.access_token;
   }
 
   /**
@@ -265,7 +354,12 @@ export class TokenVault {
 
   /** True when this client is a sub-agent, authenticated with a delegation token (tvdt_…). */
   get isDelegated(): boolean {
-    return this.#apiKey.startsWith('tvdt_');
+    return this.#auth.mode === 'key' && this.#auth.key.startsWith('tvdt_');
+  }
+
+  /** True when this client signs in with a workload token instead of an API key. */
+  get isWorkload(): boolean {
+    return this.#auth.mode === 'workload';
   }
 
   /** True when this client acts on behalf of a user. */
@@ -283,7 +377,8 @@ export class TokenVault {
 
   /** Public key identifier of the configured credential (safe to log). */
   get keyId(): string {
-    return this.#apiKey.split('_')[1]!;
+    if (this.#auth.mode === 'workload') return this.#auth.session ? this.#auth.session.access_token.split('_')[1]! : 'workload';
+    return this.#auth.key.split('_')[1]!;
   }
 
   toJSON() {
@@ -610,8 +705,9 @@ export class TokenVault {
     throw new TokenVaultError(message, { code, httpStatus: res.status });
   }
 
-  async #request(method: 'GET' | 'POST', path: string, body?: unknown, extraHeaders?: Record<string, string>): Promise<Response> {
-    const headers: Record<string, string> = { authorization: `Bearer ${this.#apiKey}`, accept: 'application/json', ...extraHeaders };
+  async #request(method: 'GET' | 'POST', path: string, body?: unknown, extraHeaders?: Record<string, string>, retried = false): Promise<Response> {
+    const credential = await this.#credential();
+    const headers: Record<string, string> = { authorization: `Bearer ${credential}`, accept: 'application/json', ...extraHeaders };
     if (body !== undefined) headers['content-type'] = 'application/json';
     if (this.#organization) headers['x-token-vault-org'] = this.#organization;
     let res: Response;
@@ -620,6 +716,11 @@ export class TokenVault {
     } catch (e) {
       const timeout = (e as Error).name === 'TimeoutError';
       throw new TokenVaultError(timeout ? `Token Vault did not respond within ${this.#timeoutMs} ms` : `Cannot reach Token Vault at ${this.baseUrl}`, { code: timeout ? 'TIMEOUT' : 'NETWORK_ERROR' });
+    }
+    // A workload session can end early (its identity changed): sign in again once.
+    if (res.status === 401 && this.#auth.mode === 'workload' && !retried) {
+      if (this.#auth.session?.access_token === credential) this.#auth.session = null;
+      return this.#request(method, path, body, extraHeaders, true);
     }
     if (res.status !== 401) {
       const expires = res.headers?.get?.('token-vault-key-expires') ?? null;

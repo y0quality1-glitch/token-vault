@@ -54,7 +54,7 @@ Also shipped: operation selectors that cover operations published later (`github
 
 ## Secret Management
 
-Centralized storage, versioning, rotation and application retrieval of secrets of every kind (spec [4.9](specs/4.9-secret-management.md)), with values kept only in the customer webhook. Planned in six phases in [SECRET_MANAGEMENT.md](SECRET_MANAGEMENT.md); phase 1 (secret types) is done.
+Centralized storage, versioning, rotation and application retrieval of secrets of every kind (spec [4.9](specs/4.9-secret-management.md)), with values kept only in the customer webhook. Built in eight phases, all done ([SECRET_MANAGEMENT.md](SECRET_MANAGEMENT.md)): secret types, static secrets and versions, application access with grants and policies, expiry, rotation and notifications, dynamic secrets, keys and certificates (with Vault PKI and ACME issuing), workload identity login (Kubernetes, GitHub Actions, OIDC), secret injection for Kubernetes, and TypeScript and Python SDKs. Still open: a projects and workspaces module (they are labels on secrets today), a CLI and a Terraform provider.
 
 ## Basics needed alongside
 

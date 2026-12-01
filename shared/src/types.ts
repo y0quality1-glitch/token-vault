@@ -416,6 +416,26 @@ export interface GrantDetail extends Grant {
 /** REQUIRE_APPROVAL: a request that every other check allows still waits until a human approves that exact request. */
 export type PolicyEffect = 'ALLOW' | 'DENY' | 'REQUIRE_APPROVAL' | 'FILTER';
 
+/**
+ * What a policy applies to: requests through integrations (the broker), or agent requests for
+ * secrets (retrieve, lease and key operations). A secret policy applies to any integration
+ * (`integrationSelector` is `any`), its operations are SECRET_POLICY_OPERATIONS ids or "*", its
+ * environment is the secret's, and its argument rules test SECRET_ARGUMENT_FIELDS. Its effect
+ * is Deny, Require approval or Allow (recorded for traceability).
+ */
+export type PolicyTarget = 'integration' | 'secret';
+
+/** Operations of secret policies. */
+export const SECRET_POLICY_OPERATIONS = [
+  { id: 'secret.retrieve', label: 'Retrieve a value' },
+  { id: 'secret.lease', label: 'Issue a lease (dynamic secrets)' },
+  { id: 'secret.sign', label: 'Sign with a key' },
+  { id: 'secret.verify', label: 'Verify with a key' },
+  { id: 'secret.encrypt', label: 'Encrypt with a key' },
+  { id: 'secret.decrypt', label: 'Decrypt with a key' },
+  { id: 'secret.mac', label: 'Compute a MAC with a key' },
+] as const;
+
 export interface PolicyConditions {
   agentSelector: { type: 'any' | 'agent' | 'agentType'; value?: string };
   integrationSelector: { type: 'any' | 'integration' | 'provider'; value?: string };
@@ -450,6 +470,8 @@ export interface Policy {
   name: string;
   description: string;
   effect: PolicyEffect;
+  /** Absent in older records: "integration". */
+  target?: PolicyTarget;
   conditions: PolicyConditions;
   /** FILTER policies: what to mask, remove or check in results before the agent gets them. */
   responseFilter?: import('./response-filter').ResponseFilter | null;
