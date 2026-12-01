@@ -1,0 +1,87 @@
+# Token Vault as the source of configuration, with no stored credential in the cluster:
+#   - the pod's service account token (projected, audience "token-vault", refreshed by the kubelet)
+#     is its identity. Token Vault trusts the cluster's issuer under Settings → Workload identity,
+#     with a binding system:serviceaccount:orders:orders-api → the orders-api agent;
+#   - an init container (token-vault-inject) signs in with that token and writes DATABASE_URL from
+#     the Token Vault secret "orders-db" to an in-memory volume, read-only for the service;
+#   - the service signs in the same way to post to Slack through Token Vault.
+# No Kubernetes Secret, no ExternalSecret, no secrets manager: values never reach etcd or the pod spec.
+#
+# In Token Vault: a secret "orders-db" (type Database connection string, environment production),
+# a grant for the orders-api agent to read it (and Slack "Post a message"), and the workload identity.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+images:
+  - name: registry.example.com/orders-api
+    newTag: "1.0.0"
+# Not secret: which integration and channel to use.
+configMapGenerator:
+  - name: orders-api-settings
+    namespace: orders
+    literals:
+      - SLACK_INTEGRATION_ID=int_replace_me
+      - SLACK_CHANNEL=C0123456789
+patches:
+  - target: { kind: Deployment, name: orders-api }
+    patch: |-
+      # No Secret to reload, and none to read the environment from.
+      - op: remove
+        path: /metadata/annotations
+      - op: replace
+        path: /spec/template/spec/containers/0/envFrom
+        value:
+          - configMapRef: { name: orders-api-settings }
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: { name: TOKEN_VAULT_WORKLOAD_TOKEN_FILE, value: /var/run/secrets/token-vault/token }
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: { name: CONFIG_DIR, value: /run/secrets/app }
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts
+        value:
+          - { name: token-vault-token, mountPath: /var/run/secrets/token-vault, readOnly: true }
+          - { name: app-secrets, mountPath: /run/secrets/app, readOnly: true }
+      - op: add
+        path: /spec/template/spec/initContainers
+        value:
+          - name: inject-secrets
+            image: registry.example.com/orders-api:1.0.0
+            command:
+              - node
+              - inject.mjs
+              - --dir
+              - /run/secrets/app
+              - --environment
+              - production
+              - DATABASE_URL=orders-db#connectionString
+            env:
+              - { name: TOKEN_VAULT_URL, value: "https://tokenvault.internal" }
+              - { name: TOKEN_VAULT_WORKLOAD_TOKEN_FILE, value: /var/run/secrets/token-vault/token }
+            volumeMounts:
+              - { name: token-vault-token, mountPath: /var/run/secrets/token-vault, readOnly: true }
+              - { name: app-secrets, mountPath: /run/secrets/app }
+            resources:
+              requests: { cpu: 20m, memory: 32Mi }
+              limits: { memory: 96Mi }
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: { drop: ["ALL"] }
+      - op: add
+        path: /spec/template/spec/volumes
+        value:
+          # The pod's identity for Token Vault: a short-lived token for audience "token-vault" only
+          # (not the API server's), refreshed by the kubelet before it expires.
+          - name: token-vault-token
+            projected:
+              sources:
+                - serviceAccountToken:
+                    audience: token-vault
+                    expirationSeconds: 3600
+                    path: token
+          # Injected secrets: memory only, gone with the pod.
+          - name: app-secrets
+            emptyDir: { medium: Memory, sizeLimit: 1Mi }

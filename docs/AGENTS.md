@@ -346,6 +346,21 @@ const { data } = await tv.keys.decrypt('pii-key', ciphertext, { aad: customerId 
 
 Ciphertexts name their key version (`tv:v3:…`), so data encrypted before a rotation still decrypts. A version can be deactivated in the console; nothing can then be signed, verified, encrypted or decrypted with it.
 
+**Without a stored key: workload identity.** Register the platform under **Settings → Workload identity** (a Kubernetes cluster's service account issuer, GitHub Actions, or another OIDC issuer) and bind a token subject to the agent. The application then signs in with the token its platform gives it; the SDK renews the session on its own:
+
+```ts
+// A Kubernetes pod with a projected token (audience "token-vault"): no TOKEN_VAULT_API_KEY anywhere.
+const tv = new TokenVault({ workloadTokenFile: '/var/run/secrets/token-vault/token' }); // or TOKEN_VAULT_WORKLOAD_TOKEN_FILE
+// A GitHub Actions job (permissions: id-token: write), with a function returning a fresh token:
+const ci = new TokenVault({ workloadToken: () => getIdToken('token-vault') });
+```
+
+**Secrets as files at start-up.** `token-vault-inject --dir /run/secrets/app --environment production DATABASE_URL=orders-db#connectionString` writes each mapped field to a file (mode 0400) and exits; run it as an init container on an in-memory volume, so the value never reaches a Kubernetes Secret. See [examples/kubernetes](../examples/kubernetes/README.md) (overlay `token-vault`).
+
+**Secret policies** (**Access Management → Policies → Secrets**) narrow what grants allow, on any secret: deny production values outside office hours, require a second person when the reason does not mention a deployment, deny secrets tagged `frozen`. A denial is `POLICY_DENIED`; a held request is approved under **Secret retrievals** like one held by its grant.
+
+**Python.** The Python SDK (`sdk-python/`, standard library only) has the same calls: `TokenVault(workload_token_file=…)`, `tv.secrets.get('orders-db', fields=['password'])`, `tv.secrets.lease(…)`, `tv.keys.sign(…)`, `tv.execute(…)`. See [sdk-python/README.md](../sdk-python/README.md).
+
 When a secret rotates, `get()` returns the new version at once. For the secret's grace period (24 hours unless changed) the version it replaced can still be read with `{ version: n }`, even under a grant limited to the active version, so a running service can finish with it. `tv.secrets.list()` shows what the agent may read. Every retrieval and every refusal is in the audit log (**Security events**, `secret.*`), never with the value. The MCP server has no tool that reads secrets: models get brokered operations, never raw credentials.
 
 ## 2b. TypeScript SDK

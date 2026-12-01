@@ -1,6 +1,6 @@
 import { Transform, Type } from 'class-transformer';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDefined, IsIn, IsInt, IsOptional, IsString, Length, Max, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
-import { ARGUMENT_OPERATORS, DATA_DETECTORS, FILTER_LIMITS, argumentProblem, operationSelectorProblem, responseFilterProblem, type ArgumentOperator, type DataDetector } from '@token-vault/shared';
+import { ARGUMENT_OPERATORS, DATA_DETECTORS, FILTER_LIMITS, SECRET_POLICY_OPERATIONS, argumentProblem, operationSelectorProblem, responseFilterProblem, type ArgumentOperator, type DataDetector } from '@token-vault/shared';
 import { isValidCidr } from '../../../lib/net';
 import { operations } from '../../../services/providerService/registry';
 import { Check, trim } from '../common/validators';
@@ -63,10 +63,11 @@ class ConditionsDto {
   integrationSelector!: IntegrationSelectorDto;
 
   // Exact ids, or selectors matched against the live catalog: "*", "github.*", "risk:write", "github:destructive".
+  // Secret policies: secret operation ids (the service checks they fit the policy's target).
   @IsArray()
   @ArrayMinSize(1, { message: 'Select at least one operation (or Any)' })
   @ArrayMaxSize(100)
-  @Check((ops: unknown[]) => (ops ?? []).map((o) => (typeof o === 'string' ? operationSelectorProblem(o, known()) : 'must be text')).find(Boolean) ?? null)
+  @Check((ops: unknown[]) => (ops ?? []).map((o) => (typeof o !== 'string' ? 'must be text' : SECRET_POLICY_OPERATIONS.some((x) => x.id === o) ? null : operationSelectorProblem(o, known()))).find(Boolean) ?? null)
   operations!: string[];
 
   @IsIn(['any', 'development', 'staging', 'production'])
@@ -90,7 +91,7 @@ class ConditionsDto {
   @ArrayMaxSize(10, { message: 'At most 10 argument rules' })
   @ValidateNested({ each: true })
   @Type(() => ArgumentRuleDto)
-  @Check((rules: ArgumentRuleDto[]) => (rules ?? []).map((r) => argumentProblem(r)).find(Boolean) ?? null)
+  @Check((rules: ArgumentRuleDto[]) => (rules ?? []).map((r) => argumentProblem(r, 'any')).find(Boolean) ?? null)
   arguments?: ArgumentRuleDto[];
 }
 
@@ -145,6 +146,11 @@ export class PolicyDto {
 
   @IsIn(['ALLOW', 'DENY', 'REQUIRE_APPROVAL', 'FILTER'])
   effect!: 'ALLOW' | 'DENY' | 'REQUIRE_APPROVAL' | 'FILTER';
+
+  /** Integration requests (default) or agent requests for secrets. Fixed once the policy exists. */
+  @IsOptional()
+  @IsIn(['integration', 'secret'])
+  target?: 'integration' | 'secret';
 
   @IsInt({ message: 'Priority must be between 1 and 1000' })
   @Min(1, { message: 'Priority must be between 1 and 1000' })

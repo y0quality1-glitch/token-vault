@@ -64,4 +64,8 @@ export class SecretRetrievalApprovalEntity extends BaseEntity {
   /** Key operations: SHA-256 of the input, so the approval covers that exact input. */
   @Column({ name: 'input_digest', type: 'text', nullable: true })
   inputDigest!: string | null;
+
+  /** The secret policy (Require approval) that held the request; null: the grant requires approval. */
+  @Column({ name: 'policy_id', type: 'text', nullable: true })
+  policyId!: string | null;
 }

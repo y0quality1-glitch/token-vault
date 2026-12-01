@@ -161,10 +161,15 @@ export interface SecretAccessGrantView {
 
 export type SecretApprovalStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'USED' | 'EXPIRED';
 
-/** A held retrieval (grant with requireApproval): valid once, for this exact request, for 15 minutes. */
+/**
+ * A held retrieval (a grant with requireApproval, or a secret policy that requires approval):
+ * valid once, for this exact request, for 15 minutes.
+ */
 export interface SecretRetrievalApprovalView {
   id: string;
   grantId: string;
+  /** The secret policy that held the request; null: the grant requires approval. */
+  policy: { id: string; name: string } | null;
   agent: { id: string; name: string };
   secret: { id: string; name: string };
   version: number | null;

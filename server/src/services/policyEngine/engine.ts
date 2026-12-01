@@ -175,7 +175,8 @@ export function evaluate(input: EvaluationInput): EvaluationResult {
     // Argument rules on user.* see the acting user.
     request: input.request ? { ...input.request, user: input.user ?? null } : undefined,
   };
-  const enabled = input.policies.filter((p) => p.enabled).sort((a, b) => a.priority - b.priority);
+  // Secret policies apply to agent requests for secrets (secretAccessService), never here.
+  const enabled = input.policies.filter((p) => p.enabled && (p.target ?? 'integration') === 'integration').sort((a, b) => a.priority - b.priority);
   const denyPolicy = enabled.find((p) => p.effect === 'DENY' && policyMatches(p, pctx));
   if (denyPolicy) {
     return deny(3, DECISION_CODES.POLICY_DENIED, `Explicit deny policy "${denyPolicy.name}" matched.`, { type: 'policy', id: denyPolicy.id, name: denyPolicy.name });
@@ -334,5 +335,60 @@ export function evaluate(input: EvaluationInput): EvaluationResult {
     allowPolicies,
     approvalPolicy: approvalRef,
     filterPolicies,
+  };
+}
+
+// ---------------------------------------------------------------- secret policies
+
+/** What an agent asks of a secret, for secret policies (target "secret"). */
+export interface SecretPolicyContext {
+  agent: Pick<AgentRecord, 'id' | 'agentType'>;
+  /** retrieve, lease, sign, verify, encrypt, decrypt or mac. */
+  operation: string;
+  secret: { name: string; project: string; workspace: string; environment: string; typeKey: string; category: string; tags: string[] };
+  request: { reason: string; version: number | null; fields: string[] };
+  sourceIp: string;
+  now: number;
+}
+
+export interface SecretPolicyDecision {
+  /** The first enabled Deny policy that applies (by priority): the request is refused. */
+  deny: { id: string; name: string } | null;
+  /** The first enabled Require approval policy that applies: a human approves the exact request. */
+  approval: { id: string; name: string } | null;
+  /** Allow policies that apply, recorded for traceability (they never stand in for a grant). */
+  allow: { id: string; name: string }[];
+}
+
+/**
+ * Secret policies (spec 4.9.9): conditions on the agent, the secret (name, project, workspace,
+ * environment, type, category, tags), the request (operation, reason, version, fields), the time
+ * of day and the source address. They narrow what grants allow: Deny refuses, Require approval
+ * holds the request for a human, Allow is recorded. A grant is still required.
+ */
+export function secretPolicyDecision(policies: Policy[], ctx: SecretPolicyContext): SecretPolicyDecision {
+  const pctx: PolicyContext = {
+    agent: ctx.agent,
+    // Secret policies apply to any integration; their environment is the secret's.
+    integration: { id: '', provider: '', environment: ctx.secret.environment as IntegrationRecord['environment'] },
+    operationId: `secret.${ctx.operation}`,
+    sourceIp: ctx.sourceIp,
+    now: ctx.now,
+    request: {
+      input: {},
+      resource: {},
+      secret: { name: ctx.secret.name, project: ctx.secret.project, workspace: ctx.secret.workspace, environment: ctx.secret.environment, type: ctx.secret.typeKey, category: ctx.secret.category, tags: ctx.secret.tags },
+      request: { operation: ctx.operation, reason: ctx.request.reason, version: ctx.request.version === null ? '' : ctx.request.version, fields: ctx.request.fields },
+    },
+  };
+  const applicable = policies
+    .filter((p) => p.enabled && p.target === 'secret')
+    .sort((a, b) => a.priority - b.priority)
+    .filter((p) => policyMatches(p, pctx));
+  const ref = (p: Policy | undefined) => (p ? { id: p.id, name: p.name } : null);
+  return {
+    deny: ref(applicable.find((p) => p.effect === 'DENY')),
+    approval: ref(applicable.find((p) => p.effect === 'REQUIRE_APPROVAL')),
+    allow: applicable.filter((p) => p.effect === 'ALLOW').map((p) => ({ id: p.id, name: p.name })),
   };
 }

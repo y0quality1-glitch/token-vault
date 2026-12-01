@@ -14,7 +14,7 @@ import type { ActingUser } from '@token-vault/shared';
  * user may let an agent do, see shared/acting-user.ts).
  */
 
-const ALGORITHMS: Record<string, { hash: string | null; keyType: string; curve?: string; ieee?: boolean }> = {
+export const ALGORITHMS: Record<string, { hash: string | null; keyType: string; curve?: string; ieee?: boolean }> = {
   RS256: { hash: 'sha256', keyType: 'rsa' },
   RS384: { hash: 'sha384', keyType: 'rsa' },
   RS512: { hash: 'sha512', keyType: 'rsa' },

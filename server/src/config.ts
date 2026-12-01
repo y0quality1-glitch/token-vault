@@ -116,6 +116,19 @@ export const config = {
   webhookTimeoutMs: 5_000,
   /** Certificate issuing through ACME waits for DNS-01 validation and the CA (the webhook gives up after ACME_ORDER_TIMEOUT). */
   webhookCertificateTimeoutMs: Number(process.env.WEBHOOK_CERTIFICATE_TIMEOUT_MS ?? 180_000),
+  /**
+   * Hosts the control plane may fetch a workload identity's JWKS from (`*.suffix` allowed). The
+   * default covers GitHub Actions, GitLab, EKS, GKE, AKS, Google and Microsoft Entra; empty
+   * (`WORKLOAD_JWKS_ALLOWED_HOSTS=`) allows only pasted keys.
+   */
+  workloadJwksAllowedHosts: (process.env.WORKLOAD_JWKS_ALLOWED_HOSTS ?? 'token.actions.githubusercontent.com,gitlab.com,*.amazonaws.com,container.googleapis.com,www.googleapis.com,*.oic.prod-aks.azure.com,login.microsoftonline.com')
+    .split(',')
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean),
+  /** Allow JWKS hosts that resolve to private or loopback addresses (development and tests only). */
+  workloadJwksAllowPrivate: process.env.WORKLOAD_JWKS_ALLOW_PRIVATE === 'true',
+  /** Workload logins accepted per source address and minute. */
+  workloadLoginRatePerMinute: Number(process.env.WORKLOAD_LOGIN_RATE_PER_MINUTE ?? 60),
   /** mTLS to customer webhooks: CA, client certificate, https-only. */
   webhookTls,
   /** Where the admin console is served; OAuth providers redirect back to <this>/oauth/callback. */
