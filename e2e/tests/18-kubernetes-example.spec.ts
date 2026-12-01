@@ -21,12 +21,13 @@ function start(env: Record<string, string>): { proc: ChildProcess; output: () =>
   const image = process.env.ORDERS_API_IMAGE;
   const proc = image
     ? spawn('docker', ['run', '--rm', '--network', 'host', ...Object.entries(env).flatMap(([k, v]) => ['-e', `${k}=${v}`]), image], { stdio: ['ignore', 'pipe', 'pipe'] })
-    : spawn(resolve(ROOT, 'node_modules/.bin/tsx'), [resolve(ROOT, 'examples/kubernetes/orders-api/src/server.ts')], { env: { PATH: process.env.PATH ?? '', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    : // Node with tsx's loader (node_modules/.bin/tsx is a shell script, which Windows cannot spawn).
+      spawn(process.execPath, ['--import', 'tsx', resolve(ROOT, 'examples/kubernetes/orders-api/src/server.ts')], { cwd: ROOT, env: { PATH: process.env.PATH ?? '', SYSTEMROOT: process.env.SYSTEMROOT ?? '', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   proc.stdout!.on('data', (d) => (out += String(d)));
   proc.stderr!.on('data', (d) => (out += String(d)));
   return { proc, output: () => out };
 }
-const exited = (p: ChildProcess) => new Promise<number | null>((r) => (p.exitCode !== null ? r(p.exitCode) : p.once('exit', (code) => r(code))));
+const exited = (p: ChildProcess) => new Promise<number | null>((r) => (p.exitCode !== null || p.signalCode !== null ? r(p.exitCode) : p.once('exit', (code) => r(code))));
 
 test.describe.serial('Kubernetes example: orders-api', () => {
   let admin: APIRequestContext;
@@ -54,7 +55,7 @@ test.describe.serial('Kubernetes example: orders-api', () => {
     await expect.poll(async () => ((await details(await admin.post('/api/v1/provider/getall'))).providers as { key: string; catalog: { availability: string } }[]).find((p) => p.key === 'slack')?.catalog.availability, { timeout: 20_000 }).toBe('available');
   });
   test.afterAll(async () => {
-    if (app && app.proc.exitCode === null) {
+    if (app && app.proc.exitCode === null && app.proc.signalCode === null) {
       app.proc.kill('SIGTERM');
       await exited(app.proc);
     }
@@ -106,13 +107,17 @@ test.describe.serial('Kubernetes example: orders-api', () => {
 
   test('stops cleanly on SIGTERM, and refuses to boot without its configuration', async () => {
     app!.proc.kill('SIGTERM');
-    expect(await exited(app!.proc)).toBe(0);
-    if (!process.env.ORDERS_API_IMAGE) expect(app!.output()).toContain('SIGTERM: draining');
+    // Windows has no signals: kill() ends the process at once, so only check the graceful drain elsewhere.
+    const code = await exited(app!.proc);
+    if (process.platform !== 'win32') {
+      expect(code).toBe(0);
+      if (!process.env.ORDERS_API_IMAGE) expect(app!.output()).toContain('SIGTERM: draining');
+    }
 
     const { DATABASE_URL: _missing, ...partial } = env;
     const broken = start({ ...partial, SLACK_BOT_TOKEN: BOT_TOKEN });
     expect(await exited(broken.proc)).toBe(1);
-    expect(broken.output()).toContain('missing required environment variable DATABASE_URL');
+    expect(broken.output()).toContain('missing required setting DATABASE_URL');
     expect(broken.output()).not.toContain(BOT_TOKEN);
   });
 });
