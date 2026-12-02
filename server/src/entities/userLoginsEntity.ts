@@ -39,4 +39,11 @@ export class UserLoginsEntity extends BaseEntity {
 
   @Column({ name: 'user_agent', type: 'text', nullable: true })
   userAgent!: string | null;
+
+  /** The pending WebAuthn challenge (passkey registration or sign-in), single use. */
+  @Column({ name: 'webauthn_challenge', type: 'text', nullable: true })
+  webauthnChallenge!: string | null;
+
+  @tsColumn('webauthn_challenge_expires_at', true)
+  webauthnChallengeExpiresAt!: string | null;
 }

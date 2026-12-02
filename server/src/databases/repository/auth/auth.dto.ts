@@ -1,5 +1,6 @@
 import { Transform } from 'class-transformer';
-import { IsEmail, IsNotEmpty, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsEmail, IsNotEmpty, IsObject, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { Check } from '../common/validators';
 
 const email = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 
@@ -51,5 +52,50 @@ export class SessionIdDto {
   @IsString()
   @MinLength(8)
   @MaxLength(64)
+  id!: string;
+}
+
+/** POST /auth/mfa/verify: a TOTP or recovery code, or a passkey's signed response. */
+export class MfaVerifyDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  code?: string;
+
+  @IsOptional()
+  @IsObject()
+  @Check((_v: unknown, o: { code?: unknown; passkey?: unknown }) => (o.code || o.passkey ? null : 'Enter a code, or use a passkey'))
+  passkey?: Record<string, unknown>;
+}
+
+/** POST /auth/mfa/passkey/register */
+export class PasskeyRegisterDto {
+  @IsObject()
+  response!: Record<string, unknown>;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  name?: string;
+}
+
+/** POST /auth/mfa/passkey/rename */
+export class PasskeyRenameDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(400)
+  id!: string;
+
+  @IsString()
+  @MinLength(1, { message: 'Enter a name' })
+  @MaxLength(60)
+  name!: string;
+}
+
+/** POST /auth/mfa/passkey/remove */
+export class PasskeyIdDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(400)
   id!: string;
 }

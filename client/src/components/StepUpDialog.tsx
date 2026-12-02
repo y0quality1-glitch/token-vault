@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { ShieldCheck } from 'lucide-react';
+import { Fingerprint, ShieldCheck } from 'lucide-react';
+import { passkeyAssertion, passkeysSupported } from '@/lib/passkeys';
 import { useAuth } from '@/context/AuthContext';
 import { ApiError, setStepUpHandler } from '@/lib/api';
 import { Button } from '@/components/ui/button';
@@ -12,7 +13,7 @@ import { Dialog } from '@/components/ui/dialog';
  * here; the user enters a code, and the action is retried. Cancelling leaves the action refused.
  */
 export function StepUpDialog() {
-  const { verifyMfa } = useAuth();
+  const { verifyMfa, session } = useAuth();
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState('');
   const [code, setCode] = useState('');
@@ -55,6 +56,26 @@ export function StepUpDialog() {
           <Button variant="outline" onClick={() => finish(false)}>
             Cancel
           </Button>
+          {(session?.mfa?.methods?.passkeys ?? 0) > 0 && passkeysSupported() && (
+            <Button
+              variant="outline"
+              loading={busy}
+              onClick={async () => {
+                setBusy(true);
+                setError(null);
+                try {
+                  await verifyMfa({ passkey: await passkeyAssertion() });
+                  finish(true);
+                } catch (e) {
+                  setError(e instanceof ApiError ? e.message : 'The passkey did not work');
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              <Fingerprint className="h-4 w-4" /> Use a passkey
+            </Button>
+          )}
           <Button
             loading={busy}
             disabled={!code.trim()}

@@ -35,6 +35,8 @@ export interface SessionRecord {
   lastSeenAt?: string | null;
   sourceIp?: string | null;
   userAgent?: string | null;
+  webauthnChallenge?: string | null;
+  webauthnChallengeExpiresAt?: string | null;
 }
 
 export type WebhookRecord = Webhook;

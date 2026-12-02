@@ -1,3 +1,5 @@
+import { Fingerprint } from 'lucide-react';
+import { passkeyAssertion, passkeysSupported } from '@/lib/passkeys';
 import { useState, type FormEvent } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { Bot, KeyRound, Lock, ShieldCheck } from 'lucide-react';
@@ -128,6 +130,28 @@ export function LoginPage() {
               <Button type="submit" className="w-full" size="lg" loading={pending} disabled={!code.trim()}>
                 Verify
               </Button>
+              {(session?.mfa?.methods?.passkeys ?? 0) > 0 && passkeysSupported() && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="w-full"
+                  size="lg"
+                  onClick={async () => {
+                    setFormError(null);
+                    setPending(true);
+                    try {
+                      const s = await verifyMfa({ passkey: await passkeyAssertion() });
+                      navigate(s.currentOrganization ? '/' : '/select-org', { replace: true });
+                    } catch (err) {
+                      setFormError(err instanceof ApiError ? err.message : 'The passkey did not work');
+                    } finally {
+                      setPending(false);
+                    }
+                  }}
+                >
+                  <Fingerprint className="h-4 w-4" /> Use a passkey
+                </Button>
+              )}
               <button type="button" className="w-full text-sm text-slate-500 hover:underline" onClick={() => void logout()}>
                 Use another account
               </button>
