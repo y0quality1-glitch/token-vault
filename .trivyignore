@@ -1,0 +1,5 @@
+# Trivy: image findings accepted for now. Put the reason and a review date on a comment line,
+# then the CVE alone on the next line. Upgrading the package or base image is the normal fix;
+# see docs/SECURITY.md ("Security checks in CI"). Example:
+#   # not reachable: <why>. Review by 2027-01-31.
+#   CVE-2026-00000

@@ -1,0 +1,140 @@
+name: Security
+
+# Hardening H5: CI blocks on high and critical findings. Every job fails on a finding at or above
+# high severity; moderate and lower are reported but don't block. Weekly runs catch new advisories
+# against unchanged code. See docs/SECURITY.md ("Security checks in CI") for how to handle a finding.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+# Third-party actions are pinned to commits; tools are pinned to versions and verified by checksum.
+env:
+  GITLEAKS_VERSION: 8.30.1
+  GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+  TRIVY_VERSION: 0.76.2
+  TRIVY_SHA256: bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+  PIP_AUDIT_VERSION: 2.10.1
+
+jobs:
+  dependencies:
+    name: Dependency audit (npm, pip)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      # All workspaces, development dependencies included (they run in CI and on developers' machines).
+      - name: npm audit (blocks on high and critical)
+        run: npm audit --audit-level=high
+      - name: npm registry signatures and provenance
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm audit signatures
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: pip-audit (Python SDK and CI's Python tools)
+        run: |
+          python -m pip install --quiet "pip-audit==${PIP_AUDIT_VERSION}"
+          pip-audit --strict --progress-spinner off ./sdk-python
+          pip-audit --strict --progress-spinner off -r deploy/k8s/requirements.txt
+
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [javascript-typescript, python, actions]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          config-file: ./.github/codeql/codeql-config.yml
+      - uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          category: /language:${{ matrix.language }}
+          output: sarif-results
+      # Results also appear under Security -> Code scanning; this step makes high ones fail the build.
+      - name: Block on high and critical findings
+        run: node .github/scripts/sarif-gate.mjs sarif-results 7.0
+
+  secrets:
+    name: Secret scan (gitleaks, full history)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Install gitleaks
+        run: |
+          curl -sSfL -o gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf gitleaks.tar.gz gitleaks
+      # Reviewed test values are listed by fingerprint in .gitleaksignore; anything new fails.
+      - name: Scan every commit
+        run: ./gitleaks git . --redact --no-banner --verbose --gitleaks-ignore-path .gitleaksignore
+
+  images:
+    name: Image scan and SBOM (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: server, dockerfile: service, arg: SERVICE, workspace: server }
+          - { name: webhook, dockerfile: service, arg: SERVICE, workspace: webhook }
+          - { name: cms-api, dockerfile: service, arg: SERVICE, workspace: cms/api }
+          - { name: console, dockerfile: web, arg: APP, workspace: client }
+          - { name: cms-ui, dockerfile: web, arg: APP, workspace: cms/client }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Install Trivy
+        run: |
+          curl -sSfL -o trivy.tar.gz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "${TRIVY_SHA256}  trivy.tar.gz" | sha256sum -c -
+          tar -xzf trivy.tar.gz trivy
+      - name: Build the image
+        run: docker build -f deploy/docker/${{ matrix.dockerfile }}.Dockerfile --build-arg ${{ matrix.arg }}=${{ matrix.workspace }} -t token-vault/${{ matrix.name }}:ci .
+      # OS packages and the Node.js runtime's own packages. The application's npm packages are
+      # bundled into one file, so they are covered by the npm audit above and the npm SBOM below.
+      - name: Scan for high and critical vulnerabilities with a fix
+        run: ./trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress --db-repository mirror.gcr.io/aquasec/trivy-db,ghcr.io/aquasecurity/trivy-db --ignorefile .trivyignore token-vault/${{ matrix.name }}:ci
+      - name: SBOMs (image contents and bundled npm packages, CycloneDX)
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p sbom
+          ./trivy image --format cyclonedx --no-progress --output sbom/${{ matrix.name }}.image.cdx.json token-vault/${{ matrix.name }}:ci
+          node .github/scripts/npm-sbom.mjs ${{ matrix.workspace }} sbom/${{ matrix.name }}.npm.cdx.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() }}
+        with:
+          name: sbom-${{ matrix.name }}
+          path: sbom/
+          retention-days: 90

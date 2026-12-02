@@ -114,7 +114,7 @@ services:
   console:
     <<: *hardened
     image: ${REGISTRY:-token-vault}/console:${TAG:-dev}
-    build: { context: ../.., dockerfile: deploy/docker/web.Dockerfile, args: { APP: client, NODE_IMAGE: "${NODE_IMAGE:-node:22-alpine}", NGINX_IMAGE: "${NGINX_IMAGE:-nginxinc/nginx-unprivileged:1.27-alpine}" } }
+    build: { context: ../.., dockerfile: deploy/docker/web.Dockerfile, args: { APP: client, NODE_IMAGE: "${NODE_IMAGE:-node:22-alpine}", NGINX_IMAGE: "${NGINX_IMAGE:-nginxinc/nginx-unprivileged:1.31-alpine}" } }
     environment:
       API_UPSTREAM: http://server:4000
     # nginx renders its config into conf.d at start: writable for the nginx user (uid 101) only.
@@ -129,7 +129,7 @@ services:
   cms-ui:
     <<: *hardened
     image: ${REGISTRY:-token-vault}/cms-ui:${TAG:-dev}
-    build: { context: ../.., dockerfile: deploy/docker/web.Dockerfile, args: { APP: cms/client, NODE_IMAGE: "${NODE_IMAGE:-node:22-alpine}", NGINX_IMAGE: "${NGINX_IMAGE:-nginxinc/nginx-unprivileged:1.27-alpine}" } }
+    build: { context: ../.., dockerfile: deploy/docker/web.Dockerfile, args: { APP: cms/client, NODE_IMAGE: "${NODE_IMAGE:-node:22-alpine}", NGINX_IMAGE: "${NGINX_IMAGE:-nginxinc/nginx-unprivileged:1.31-alpine}" } }
     environment:
       CMS_API_UPSTREAM: http://cms-api:4200
     # nginx renders its config into conf.d at start: writable for the nginx user (uid 101) only.

@@ -42,7 +42,7 @@ const responseMap = z
   .strict();
 export type ResponseMap = z.infer<typeof responseMap>;
 
-const templateValue: z.ZodType<unknown> = z.lazy(() => z.union([z.string().max(2000), z.number(), z.boolean(), z.null(), z.array(templateValue).max(50), z.record(templateValue)]));
+const templateValue: z.ZodType<unknown> = z.lazy(() => z.union([z.string().max(2000), z.number(), z.boolean(), z.null(), z.array(templateValue).max(50), z.record(z.string(), templateValue)]));
 
 const requestTemplate = z
   .object({
@@ -177,7 +177,7 @@ export const providerDefinitionSchema = z
     version: z.number().int().positive(),
     name: z.string().min(1).max(60),
     description: z.string().max(500).default(''),
-    catalog: catalogInfo.default({}),
+    catalog: catalogInfo.prefault({}),
     api: z
       .object({
         baseUrl: z.string().url().max(300),
