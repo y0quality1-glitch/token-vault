@@ -85,7 +85,7 @@ test.describe.serial('CMS form editor', () => {
     await page.getByRole('complementary').getByRole('link', { name: 'Applications' }).click();
     await page.getByRole('row', { name: /GitHub/ }).click();
     // Wait for the application page: until it renders, the list's rows (all "v1") are still there.
-    await expect(page.getByRole('heading', { name: 'GitHub', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: /^GitHub/ })).toBeVisible();
     await page.getByRole('row', { name: /v1/ }).click();
     const form = page.getByTestId('definition-form');
     await expect(form.getByLabel('Base URL')).toBeDisabled();

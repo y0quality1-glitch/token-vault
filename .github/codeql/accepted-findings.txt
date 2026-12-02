@@ -1,0 +1,25 @@
+# CodeQL findings reviewed and accepted, read by .github/scripts/sarif-gate.mjs.
+# One "<rule-id> <file>" pair per line, after a comment giving the reason and a review date.
+# The rule still runs everywhere else; a new file with the same finding fails the build.
+# Reviewed 2026-12-02 (H5). Review again by 2027-06-30, or when the file changes the guarded code.
+
+# A request-dependent condition decides whether a verification step runs; skipping it grants nothing.
+# auth middleware: `if (!token) throw` is the authentication check itself.
+js/user-controlled-bypass server/src/middlewares/auth.middleware.ts
+# on_behalf_of: present -> the user token is verified; absent -> nobody is acted for, and grants
+# that require a user refuse.
+js/user-controlled-bypass server/src/services/delegationService/delegationService.service.ts
+js/user-controlled-bypass server/src/services/brokerService/brokerService.service.ts
+# A new Slack bot token is checked with Slack; without one, the stored workspace stays.
+js/user-controlled-bypass server/src/services/slackService/slackService.service.ts
+
+# The TLS handshake accepts a missing client certificate so probes reach /healthz; every /internal
+# route refuses a request without a verified certificate (requireSignature; tested in tls.test.ts
+# and the CI mTLS smoke test).
+js/disabling-certificate-validation webhook/src/index.ts
+
+# /internal routes answer only the control plane: mutual TLS, an HMAC signature and a signed
+# decision for each request. The control plane rate-limits its callers (H3); a limit here would
+# throttle brokered traffic, not an attacker.
+js/missing-rate-limiting webhook/src/routes.ts
+js/missing-rate-limiting webhook/src/secret-routes.ts

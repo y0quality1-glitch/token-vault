@@ -78,7 +78,7 @@ jobs:
           output: sarif-results
       # Results also appear under Security -> Code scanning; this step makes high ones fail the build.
       - name: Block on high and critical findings
-        run: node .github/scripts/sarif-gate.mjs sarif-results 7.0
+        run: node .github/scripts/sarif-gate.mjs sarif-results 7.0 .github/codeql/accepted-findings.txt
 
   secrets:
     name: Secret scan (gitleaks, full history)

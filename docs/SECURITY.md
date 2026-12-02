@@ -192,10 +192,13 @@ The **Security** workflow (`.github/workflows/security.yml`) runs on every pull 
 
 **When a check fails:**
 1. Upgrade the package or base image. That is the normal fix.
-2. If no fix exists and the finding doesn't apply to Token Vault, record it with the reason and a review date: an exception in `.trivyignore` for an image finding, an inline `gitleaks:allow` comment or a fingerprint in `.gitleaksignore` for a test value, or a dismissal under **Security → Code scanning** for a CodeQL finding (the gate also skips results suppressed in the code).
+2. If no fix exists and the finding doesn't apply to Token Vault, record it with the reason and a review date: an exception in `.trivyignore` for an image finding, an inline `gitleaks:allow` comment or a fingerprint in `.gitleaksignore` for a test value, or a `<rule-id> <file>` line in `.github/codeql/accepted-findings.txt` for a CodeQL finding.
 3. Never weaken a gate to get a pull request through.
 
-**CodeQL rule excluded:** `js/user-controlled-bypass` (medium precision). Its first run raised four findings: the session check, `on_behalf_of` in delegations and the broker, and a new Slack bot token. In each, the condition only decides whether a verification step runs, and skipping it grants nothing: no user is acted for, and grants that require one still refuse. The reason is recorded in `.github/codeql/codeql-config.yml`. Review the exclusion when that code changes.
+**CodeQL findings accepted** (`.github/codeql/accepted-findings.txt`, each with its reason; review by 2027-06-30). No rule is turned off; the same finding in any other file still fails the build:
+- `js/user-controlled-bypass` in the session check, delegations, the broker and Slack settings. The condition only decides whether a verification step runs (a user token, a new bot token), and skipping it grants nothing.
+- `js/disabling-certificate-validation` in the webhook. The TLS handshake accepts a missing client certificate so probes reach `/healthz`, and every `/internal` route refuses a request without a verified certificate.
+- `js/missing-rate-limiting` on the webhook's `/internal` routes. Only the control plane can call them (mutual TLS, HMAC, a signed decision per request), and it rate-limits its own callers.
 
 **Accepted for now (moderate, no fix without a major upgrade):**
 - `typeorm` 0.3 pulls in vulnerable `glob` and `minimatch`. TypeORM applies them only to file patterns from its own configuration, never to user input. The fix is TypeORM 1.x.

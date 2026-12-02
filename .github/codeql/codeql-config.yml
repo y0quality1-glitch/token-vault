@@ -2,13 +2,7 @@ name: Token Vault CodeQL
 # security-extended: the default security queries plus lower-precision ones.
 queries:
   - uses: security-extended
-# Excluded rules: each reviewed against every finding it raised; see docs/SECURITY.md ("Security checks in CI").
-query-filters:
-  # js/user-controlled-bypass (medium precision) flags any request-dependent condition in front of a
-  # "sensitive" call. Here those conditions decide whether a verification step runs (a user token, a
-  # new Slack bot token); skipping it never grants anything. All four findings (2026-12) were of that kind.
-  - exclude:
-      id: js/user-controlled-bypass
+# No rule is excluded. Reviewed findings are accepted per file in accepted-findings.txt.
 # Test code holds deliberate fake credentials and unsafe inputs; it never ships.
 paths-ignore:
   - '**/test/**'
