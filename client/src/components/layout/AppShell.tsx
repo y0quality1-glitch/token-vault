@@ -1,4 +1,5 @@
 import { StepUpDialog } from '@/components/StepUpDialog';
+import { DualControlDialog } from '@/components/DualControlDialog';
 import { useEffect, useRef, useState } from 'react';
 import { loadProviders } from '@/lib/providers';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
@@ -99,6 +100,7 @@ const NAV: NavGroup[] = [
     icon: Settings,
     children: [
       { label: 'Security', to: '/settings/security' },
+      { label: 'Admin approvals', to: '/settings/admin-approvals' },
       { label: 'Organization', to: '/settings/organization' },
       { label: 'Members & Roles', to: '/settings/members' },
       { label: 'API Clients', to: '/settings/api-clients' },
@@ -343,6 +345,7 @@ export function AppShell() {
         <main className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8">
           <Outlet />
           <StepUpDialog />
+          <DualControlDialog />
         </main>
       </div>
     </div>

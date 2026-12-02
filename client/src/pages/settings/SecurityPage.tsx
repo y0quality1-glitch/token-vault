@@ -2,14 +2,14 @@ import { useEffect, useState } from 'react';
 import { Fingerprint, KeyRound, LogOut, MonitorSmartphone, ShieldCheck } from 'lucide-react';
 import { passkeysSupported, registerPasskey } from '@/lib/passkeys';
 import QRCode from 'qrcode';
-import { PERMISSIONS, type ConsolePasskey, type ConsoleSession, type MfaRequirement, type Organization, type SessionInfo } from '@token-vault/shared';
+import { DUAL_CONTROL_KINDS, PERMISSIONS, type ConsolePasskey, type DualControlKind, type ConsoleSession, type MfaRequirement, type Organization, type SessionInfo } from '@token-vault/shared';
 import { useMutation, usePost } from '@/hooks/useApi';
 import { useAuth } from '@/context/AuthContext';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Field, Input, Select } from '@/components/ui/form';
+import { Checkbox, Field, Input, Select } from '@/components/ui/form';
 import { Callout, FormError } from '@/components/ui/feedback';
 import { Dialog } from '@/components/ui/dialog';
 import { DataTable } from '@/components/ui/table';
@@ -457,8 +457,9 @@ const REQUIREMENTS: { value: MfaRequirement; label: string }[] = [
 function OrganizationPolicyCard({ org }: { org: Organization }) {
   const toast = useToast();
   const { refresh } = useAuth();
-  const [f, setF] = useState({ mfaRequirement: org.mfaRequirement ?? 'off', sessionIdleMinutes: String(org.sessionIdleMinutes ?? 30) });
-  useEffect(() => setF({ mfaRequirement: org.mfaRequirement ?? 'off', sessionIdleMinutes: String(org.sessionIdleMinutes ?? 30) }), [org]);
+  const init = () => ({ mfaRequirement: org.mfaRequirement ?? 'off', sessionIdleMinutes: String(org.sessionIdleMinutes ?? 30), dualControl: [...(org.dualControl ?? [])] as DualControlKind[] });
+  const [f, setF] = useState(init);
+  useEffect(() => setF(init()), [org]);
   const save = useMutation((body: unknown) => api.post<Organization>('/organization/security', body));
   return (
     <Card>
@@ -479,10 +480,17 @@ function OrganizationPolicyCard({ org }: { org: Organization }) {
             <Input id="org-idle" type="number" min={5} max={480} value={f.sessionIdleMinutes} onChange={(e) => setF({ ...f, sessionIdleMinutes: e.target.value })} />
           </Field>
         </div>
+        <fieldset className="space-y-1.5">
+          <legend className="text-sm font-medium text-slate-700">Dual control: a second person (Owner or Security Admin) approves</legend>
+          {DUAL_CONTROL_KINDS.map((k) => (
+            <Checkbox key={k.kind} checked={f.dualControl.includes(k.kind)} onChange={(v) => setF({ ...f, dualControl: v ? [...f.dualControl, k.kind] : f.dualControl.filter((x) => x !== k.kind) })} label={k.label} />
+          ))}
+          <p className="text-xs text-slate-500">Turning dual control off, or relaxing sign-in rules, needs a second person too when "Relaxing sign-in rules or dual control itself" is on.</p>
+        </fieldset>
         <Button
           loading={save.pending}
           onClick={async () => {
-            const r = await save.run({ mfaRequirement: f.mfaRequirement, sessionIdleMinutes: Number(f.sessionIdleMinutes) });
+            const r = await save.run({ mfaRequirement: f.mfaRequirement, sessionIdleMinutes: Number(f.sessionIdleMinutes), dualControl: f.dualControl });
             if (r) {
               toast.success('Sign-in rules saved');
               await refresh();

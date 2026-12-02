@@ -1,3 +1,4 @@
+import { dualControl, grantsAdminRole } from '../../middlewares/dual-control.middleware';
 import { PERMISSIONS } from '@token-vault/shared';
 import { APP_ROUTES } from '../../core/AppRoutes';
 import { MemberDto } from '../../databases/repository/member/member.dto';
@@ -19,6 +20,6 @@ export class MemberController extends BaseController {
 
   protected _initialiseRoutes(): void {
     this.route('post', '/getall', [], (req) => this.service.list(orgCtx(req).org.id, req.body ?? {}));
-    this.route('post', '/save', [requirePermission(PERMISSIONS.MEMBERS_MANAGE), requireRecentMfa, validationMiddleware(MemberDto)], (req) => this.service.setRole(orgCtx(req), req.body as MemberDto));
+    this.route('post', '/save', [requirePermission(PERMISSIONS.MEMBERS_MANAGE), requireRecentMfa, validationMiddleware(MemberDto), dualControl('admin_roles', grantsAdminRole)], (req) => this.service.setRole(orgCtx(req), req.body as MemberDto));
   }
 }

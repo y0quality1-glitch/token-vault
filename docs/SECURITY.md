@@ -1,6 +1,6 @@
 # Security: threat model and hardening plan
 
-Status: assessment of the code on `main` (Secret Management phases 1–8), and a hardening phase in progress: **H1a** (two-step sign-in with authenticator apps, step-up, sessions, throttling) and **H1b passkeys** are done, **H2** (decisions the webhook checks) is in review; SSO and H3–H5 are not started.
+Status: assessment of the code on `main` (Secret Management phases 1–8), and a hardening phase in progress: **H1a** (two-step sign-in with authenticator apps, step-up, sessions, throttling), **H1b passkeys** and **H2** (decisions the webhook checks) are done, **H3** (dual control and shared rate limits) is in review; SSO, H4 and H5 are not started.
 
 ## Summary
 
@@ -106,8 +106,8 @@ The most important boundary is the one between the control plane and the webhook
 |---|---|---|---|---|
 | G1 | No MFA or SSO; 8-hour sessions with no idle timeout; no re-authentication before reveals. *Now: passkeys, authenticator apps, step-up and idle timeouts are done (H1a, H1b); SSO remains* | High | High | **1** |
 | G2 | The webhook trusts every request signed with the shared secret: a compromised control plane can read every value | High | Low–medium | **1** |
-| G4 | Rate limits are in memory, per process; most endpoints have none; no password policy | Medium | High | **2** |
-| G6 | One Owner or Vault Admin can reveal any value or grant access alone | High | Low | **2** |
+| G4 | Rate limits are in memory, per process; most endpoints have none; no password policy. *Now: database-backed limits shared across instances, and a password policy (H1a, H3)* | Medium | High | **2** |
+| G6 | One Owner or Vault Admin can reveal any value or grant access alone. *Now: dual control, per organization (H3)* | High | Low | **2** |
 | G3 | Organization isolation only in application code | High | Low | **3** |
 | G5 | Audit chain head not anchored outside the database | Medium | Low | **3** |
 | G7 | No alerts on unusual access (bursts, new source addresses, off-hours) | Medium | Medium | **3** |
@@ -136,6 +136,8 @@ Five steps. Each ends like the earlier phases: tests at every level, documentati
 - **Done when:** a request signed with the HMAC secret but without a valid decision gets `DECISION_REQUIRED`; tests replay, alter and expire decisions.
 
 ### H3. Dual control and limits (G4, G6)
+
+*Status: built. Organizations choose which actions need a second person under **Settings → Security**; held requests wait under **Settings → Admin approvals** and run once approved. Admin APIs, agent authentication failures and workload sign-ins are limited in the database. Turning dual control off needs a second person too when "Relaxing sign-in rules or dual control itself" is on.*
 
 - **Second approver:** an organization setting requires a second person for revealing production values, granting production secrets, creating workload identities and disabling policies. Uses the existing approval flow.
 - **Shared rate limits:** database-backed limits on sign-in, agent authentication failures per key id and per address, workload login, and admin APIs. `429` responses with `Retry-After`.

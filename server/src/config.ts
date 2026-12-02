@@ -131,6 +131,15 @@ export const config = {
   workloadJwksAllowPrivate: process.env.WORKLOAD_JWKS_ALLOW_PRIVATE === 'true',
   /** Workload logins accepted per source address and minute. */
   workloadLoginRatePerMinute: Number(process.env.WORKLOAD_LOGIN_RATE_PER_MINUTE ?? 60),
+  /** Hardening H3: admin API requests per source address and minute (0 = off). Counted in the database, across instances. */
+  adminRateLimitPerMinute: Number(process.env.ADMIN_RATE_LIMIT_PER_MINUTE ?? 1200),
+  /** Hardening H3: failed agent authentications per source address and minute before the address is refused (0 = off). */
+  agentAuthFailuresPerMinute: Number(process.env.AGENT_AUTH_FAILURES_PER_MINUTE ?? 30),
+  /**
+   * Which proxies may set X-Forwarded-For (Express "trust proxy"): a number of hops, or addresses and
+   * subnets, comma-separated. Rate limits and audit use the client address it yields. Default: loopback.
+   */
+  trustProxy: ((v: string) => (/^\d+$/.test(v) ? Number(v) : v))((process.env.TRUST_PROXY ?? 'loopback').trim()) as number | string,
   /** mTLS to customer webhooks: CA, client certificate, https-only. */
   webhookTls,
   /** Where the admin console is served; OAuth providers redirect back to <this>/oauth/callback. */

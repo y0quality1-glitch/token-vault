@@ -105,6 +105,9 @@ export default defineConfig({
         WEBHOOK_SIGNING_SECRET: process.env.WEBHOOK_SIGNING_SECRET,
         AUDIT_SIGNING_KEY: process.env.AUDIT_SIGNING_KEY,
         WEBHOOK_DECISION_KEY: process.env.WEBHOOK_DECISION_KEY,
+        // Shared rate limits (hardening H3) stay on, with room for a whole suite from one address.
+        ADMIN_RATE_LIMIT_PER_MINUTE: '20000',
+        AGENT_AUTH_FAILURES_PER_MINUTE: '1000',
         DEFAULT_WEBHOOK_URL: 'http://localhost:4100',
         DATABASE_URL: databaseUrl,
         SEED_MODE: 'reset',

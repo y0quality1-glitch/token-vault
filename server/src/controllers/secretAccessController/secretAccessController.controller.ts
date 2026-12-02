@@ -1,3 +1,4 @@
+import { dualControl, grantsProduction } from '../../middlewares/dual-control.middleware';
 import type { Request, Response } from 'express';
 import { PERMISSIONS } from '@token-vault/shared';
 import { AGENT_ROUTES, APP_ROUTES } from '../../core/AppRoutes';
@@ -26,7 +27,7 @@ export class SecretAccessController extends BaseController {
   protected _initialiseRoutes(): void {
     const P = PERMISSIONS;
     this.route('post', '/getall', [requirePermission(P.SECRET_READ_METADATA)], (req) => this.service.list(orgCtx(req).org.id, req.body ?? {}));
-    this.route('post', '/save', [requirePermission(P.SECRET_MANAGE_ACCESS), requireRecentMfa, validationMiddleware(CreateSecretGrantDto)], async (req) => new Reply(await this.service.create(orgCtx(req), req.body as CreateSecretGrantDto), 201));
+    this.route('post', '/save', [requirePermission(P.SECRET_MANAGE_ACCESS), requireRecentMfa, validationMiddleware(CreateSecretGrantDto), dualControl('grant_production', grantsProduction)], async (req) => new Reply(await this.service.create(orgCtx(req), req.body as CreateSecretGrantDto), 201));
     this.route('post', '/revoke', [requirePermission(P.SECRET_MANAGE_ACCESS), validationMiddleware(SecretGrantRevokeDto)], (req) => this.service.revoke(orgCtx(req), req.body as SecretGrantRevokeDto));
     this.route('post', '/getApprovals', [requirePermission(P.SECRET_READ_METADATA)], (req) => this.service.listApprovals(orgCtx(req).org.id, req.body ?? {}));
     this.route('post', '/approve', [requirePermission(P.SECRET_MANAGE_ACCESS), validationMiddleware(SecretApprovalDecisionDto)], (req) => this.service.decide(orgCtx(req), req.body as SecretApprovalDecisionDto, 'APPROVED'));

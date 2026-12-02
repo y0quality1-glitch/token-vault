@@ -4,6 +4,10 @@
 
 **Step-up.** Sensitive actions need a second factor entered within the last 5 minutes when the user has one (403 `MFA_STEP_UP_REQUIRED`; the console asks for a code and retries): `/secret/retrieve` (reveal), `/secretExport/request` and `/prepare`, `/secretAccess/save`, `/member/save`, `/userIssuer/save` and `/delete`, `/workloadIdentity/save` and `/delete`, `/organization/liftEmergencyStop` and `/organization/security`. Sessions end after `sessionIdleMinutes` without activity (401 `SESSION_IDLE`) and at most 8 hours after sign-in.
 
+**Dual control.** When an organization turns it on (`dualControl` under `/organization/security`), these actions need a second person: revealing a production value (`/secret/retrieve`), granting a production secret (`/secretAccess/save`), creating, changing or deleting a workload identity (`/workloadIdentity/save`, `/delete`), weakening a policy (`/policy/save` that disables it or loosens its effect), giving an admin role (`/member/save`), and relaxing sign-in rules or dual control itself (`/organization/security`). The first call answers **202** with `{approval_id, status: PENDING, decision_code: DUAL_CONTROL_REQUIRED, kind, summary, expires_at, reason}` and does nothing. Another member with `grant:approve` (Owner, Security Admin) approves it under `/adminApproval`; the requester then sends the **identical** request again with the header `x-tv-approval-id: <approval_id>`. The body must match exactly (a digest is compared), the approval works once and within an hour (409 `APPROVAL_PENDING` or `APPROVAL_INVALID` otherwise). Pending requests expire after 24 hours.
+
+**Rate limits.** Admin API requests and failed agent authentications are counted per source address in the database, so limits hold across instances (`ADMIN_RATE_LIMIT_PER_MINUTE`, `AGENT_AUTH_FAILURES_PER_MINUTE`). Over the limit: 429 `RATE_LIMITED` with `Retry-After`.
+
 Authenticated with the `tv_session` httpOnly cookie, which is set by `POST /auth/login` (a JWT recorded as a server-side session; API clients may send it as `Authorization: Bearer`). Org-scoped routes require a selected organization. Mutations are guarded by the RBAC matrix in `shared/src/rbac.ts`. The API follows the service template in [fileStructure.md](fileStructure.md); browse it at `/api-docs/` (OpenAPI: `/api-docs.json`).
 
 **Routes.** Lists are `POST /<module>/getall` (filters in the JSON body, same names as the table's filters; also `pageNumber` from 1, `pageSize` up to 500 (the default), and `search`; the payload adds `total`, the number of matches across pages, also sent as `totalRecords`), a record is `GET /<module>/getbyid/:id`, create and update are `POST /<module>/save` (with `id`: update), and other actions are `POST /<module>/<action>` with `{ id, … }` in the body.
@@ -33,7 +37,11 @@ Authenticated with the `tv_session` httpOnly cookie, which is set by `POST /auth
 | POST | `/auth/forgotPassword` | public | placeholder |
 | POST | `/organization/getdata` | any role | the current organization |
 | POST | `/organization/save` | `org:manage` | |
-| POST | `/organization/security` | `org:manage` + recent MFA | `{mfaRequirement?: off \| admins \| all, sessionIdleMinutes? (5–480)}`. Members the requirement covers (admins: Owner, Vault Admin, Security Admin) must set up an authenticator app before anything else (403 `MFA_ENROLLMENT_REQUIRED`). Requiring MFA needs your own second factor first |
+| POST | `/organization/security` | `org:manage` + recent MFA | `{mfaRequirement?: off \| admins \| all, sessionIdleMinutes? (5–480), dualControl?: (reveal_production \| grant_production \| workload_identity \| weaken_policy \| admin_roles \| security_settings)[]}`. Members the requirement covers (admins: Owner, Vault Admin, Security Admin) must set up an authenticator app before anything else (403 `MFA_ENROLLMENT_REQUIRED`). Requiring MFA needs your own second factor first |
+| POST | `/adminApproval/getall` | any role | Admin actions held under dual control: `{items, total, canApprove}`; filter `status` |
+| GET | `/adminApproval/getbyid/:id` | any role | One held action, with its status (`PENDING`, `APPROVED`, `USED`, `REJECTED`, `CANCELLED`, `EXPIRED`) |
+| POST | `/adminApproval/approve` · `/adminApproval/reject` | `grant:approve` (approve: + recent MFA) | `{id, note?}`. Not your own request (403). An approval is valid for one use within an hour |
+| POST | `/adminApproval/cancel` | the requester | `{id}` |
 | POST | `/member/getall` | any role | |
 | POST | `/member/save` | `members:manage` | `{id, role}`; the last owner cannot be demoted |
 | POST | `/dashboard/getdata` | any role | overview aggregation |
