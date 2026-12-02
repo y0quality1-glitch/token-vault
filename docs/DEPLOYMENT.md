@@ -231,10 +231,36 @@ docker compose -f deploy/compose/docker-compose.yml -f deploy/compose/mtls.yml u
 - points the control plane at `https://webhook.token-vault-customer.svc.cluster.local:4100` with `WEBHOOK_REQUIRE_TLS=true`.
 In a real split, the customer issues the webhook's certificate from their own CA, and gives you that CA for `WEBHOOK_TLS_CA`.
 
+## Control-plane decisions and customer controls
+
+Besides the HMAC signature, every request the control plane sends to a webhook carries a **decision**: a short-lived token signed with the control plane's Ed25519 key. It names the exact request (method, path, SHA-256 of the body, the request's nonce) and who it is for (organization, agent or person, purpose, request id). Its private key exists only on the control plane, while the HMAC secret is also in every webhook's configuration. So with decisions required, someone holding a webhook's configuration (and network access to it) still cannot read a value.
+
+1. **Control plane:** set `WEBHOOK_DECISION_KEY` (32+ random characters; `npm run setup`, `deploy/compose/generate-env.mjs` and `deploy/k8s/overlays/local/generate-secrets.mjs` create one). Keep it apart from other secrets.
+2. **Each webhook:** pin the public key, from `GET <control plane>/.well-known/token-vault-webhook-key` or **Webhook Health → Webhook identity**:
+   ```
+   CONTROL_PLANE_DECISION_KEYS=ed25519:…
+   ```
+   The webhook then refuses requests without a valid decision (`DECISION_INVALID`, 401). Its start-up log and the health check on **Webhook Health** say whether decisions are required.
+3. **Rotating the key:** add the new public key on every webhook (comma-separated), switch `WEBHOOK_DECISION_KEY` on the control plane, then remove the old public key.
+
+**Customer controls.** On the customer side, with the webhook's own configuration (the control plane cannot change these):
+
+| Command | Effect |
+|---|---|
+| `npm run webhook:controls -- deny agent agt_…` `[reason]` | Refuse every request for that agent: secret reads, key operations, leases, brokered calls |
+| `npm run webhook:controls -- deny secret sec_…` | Refuse every request for that secret |
+| `npm run webhook:controls -- deny organization org_…` | Refuse everything for one organization |
+| `npm run webhook:controls -- freeze` `[reason]` / `unfreeze` | Refuse every request that releases or uses a value (incident response) |
+| `npm run webhook:controls -- rules` / `allow <rule id>` | List and remove rules |
+| `npm run webhook:controls -- log [count]` | The webhook's own access log: time, path, organization, actor, purpose, request id, secret, outcome (allowed, denied, refused). Never a value |
+
+A refused request answers `DENIED_BY_CUSTOMER` (403); the control plane audits it like its own refusals. Rules apply within about 5 seconds on every webhook instance sharing the database.
+
 ## Staging checklist
 
 - **TLS** at the ingress or load balancer, with `CONSOLE_PUBLIC_URL` set to the console's https URL (OAuth redirects use it).
 - **mTLS** to the webhook (see above), with `WEBHOOK_REQUIRE_TLS=true`.
+- **Control-plane decisions** required on every webhook (`CONTROL_PLANE_DECISION_KEYS`, see above), with `WEBHOOK_DECISION_KEY` kept apart from the control plane's other secrets.
 - **Databases:** managed PostgreSQL, one database and role per service. Give the webhook its own server, in the customer's environment. Keep backups of the webhook's database together with its `VAULT_ENCRYPTION_KEY`: one is useless without the other.
 - **Secrets** come from your secrets manager (`overlays/external-secrets`). Rotate them with the documented steps in the README (*Rotating keys*), which need no downtime.
 - **CMS:** set `CMS_ADMIN_DIRECT_PUBLISH=false` to require two people per publication. The Kubernetes base already does.

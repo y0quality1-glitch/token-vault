@@ -5,6 +5,7 @@ import { config } from '../../config';
 import { refreshWebhookTls } from '../../lib/webhook-tls';
 import { hmacHex, safeEqualHex, sha256Hex } from '../../lib/crypto';
 import { nonce as newNonce } from '../../lib/ids';
+import { signWebhookDecision, type DecisionContext } from '../../lib/webhook-decision';
 import type { WebhookRecord } from '../../store/types';
 
 /**
@@ -15,6 +16,10 @@ import type { WebhookRecord } from '../../store/types';
  *
  * Transport: https with mTLS when configured (CA, client certificate, WEBHOOK_REQUIRE_TLS); the
  * HMAC layer (nonce, expiry, audience, signed responses) applies on top either way.
+ *
+ * Every request also carries a decision signed with the control plane's Ed25519 key (x-tv-decision,
+ * hardening H2): webhooks that pin its public key refuse requests without one. `opts.decision` says
+ * who the request is for (actor, purpose, request id), for the webhook's own log and deny rules.
  */
 export class WebhookUnavailableError extends Error {
   constructor(public reason: 'TIMEOUT' | 'UNREACHABLE' | 'SIMULATED_OUTAGE' | 'BAD_SIGNATURE' | 'NOT_VERIFIED' | 'TLS_ERROR' | 'INSECURE_TRANSPORT', message: string) {
@@ -98,7 +103,7 @@ function send(url: URL, method: string, headers: Record<string, string>, body: s
   });
 }
 
-export async function callWebhook<T = any>(webhook: Pick<WebhookRecord, 'endpointUrl' | 'simulateOutage'> & Partial<Pick<WebhookRecord, 'authenticationType'>>, method: 'GET' | 'POST', path: string, payload?: unknown, opts: { timeoutMs?: number } = {}): Promise<WebhookResponse<T>> {
+export async function callWebhook<T = any>(webhook: Pick<WebhookRecord, 'endpointUrl' | 'simulateOutage'> & Partial<Pick<WebhookRecord, 'authenticationType'>>, method: 'GET' | 'POST', path: string, payload?: unknown, opts: { timeoutMs?: number; decision?: DecisionContext } = {}): Promise<WebhookResponse<T>> {
   const timeoutMs = opts.timeoutMs ?? config.webhookTimeoutMs;
   if (webhook.simulateOutage) {
     throw new WebhookUnavailableError('SIMULATED_OUTAGE', 'Customer webhook unavailable (simulated outage enabled)');
@@ -119,7 +124,8 @@ export async function callWebhook<T = any>(webhook: Pick<WebhookRecord, 'endpoin
   const started = Date.now();
   let res: Awaited<ReturnType<typeof send>>;
   try {
-    res = await send(url, method, { 'content-type': 'application/json', 'x-tv-timestamp': timestamp, 'x-tv-nonce': nonce, 'x-tv-signature': signature }, body, timeoutMs);
+    const decision = signWebhookDecision({ method, path, body, nonce }, opts.decision ?? { act: { type: 'SYSTEM', id: 'token-vault' } });
+    res = await send(url, method, { 'content-type': 'application/json', 'x-tv-timestamp': timestamp, 'x-tv-nonce': nonce, 'x-tv-signature': signature, 'x-tv-decision': decision }, body, timeoutMs);
   } catch (e) {
     const err = e as Error & { code?: string };
     if (err.name === 'TimeoutError' || err.name === 'AbortError') throw new WebhookUnavailableError('TIMEOUT', `Customer webhook did not respond within ${timeoutMs} ms`);

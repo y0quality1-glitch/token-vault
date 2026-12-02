@@ -10,6 +10,7 @@ import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { decisionPublicKey, newDecisionSeed } from '../../../../scripts/lib/webhook-decision-key.mjs';
 
 const dir = resolve(dirname(fileURLToPath(import.meta.url)), 'secrets');
 if (existsSync(resolve(dir, 'webhook.env')) && !process.argv.includes('--force')) {
@@ -26,17 +27,19 @@ const cmsPublic = escape(cms.publicKey.export({ type: 'spki', format: 'pem' }).t
 const cmsKeyId = createHash('sha256').update(cms.publicKey.export({ type: 'spki', format: 'der' })).digest('hex').slice(0, 16);
 const db = { cp: secret(), wh: secret(), cms: secret() };
 const signing = secret();
+const decisionSeed = newDecisionSeed();
 const host = 'postgres.token-vault-data.svc.cluster.local:5432';
 
 const files = {
   'postgres.env': [`POSTGRES_PASSWORD=${secret()}`, `CONTROL_PLANE_DB_PASSWORD=${db.cp}`, `WEBHOOK_DB_PASSWORD=${db.wh}`, `CMS_DB_PASSWORD=${db.cms}`],
-  'server.env': [`DATABASE_URL=postgres://token_vault:${db.cp}@${host}/token_vault`, `WEBHOOK_SIGNING_SECRET=${signing}`, 'WEBHOOK_PREVIOUS_SIGNING_SECRETS=', `AUDIT_SIGNING_KEY=${secret()}`, `SESSION_JWT_SECRET=${secret()}`, `CMS_PUBLIC_KEY=${cmsPublic}`],
+  'server.env': [`DATABASE_URL=postgres://token_vault:${db.cp}@${host}/token_vault`, `WEBHOOK_SIGNING_SECRET=${signing}`, 'WEBHOOK_PREVIOUS_SIGNING_SECRETS=', `AUDIT_SIGNING_KEY=${secret()}`, `SESSION_JWT_SECRET=${secret()}`, `WEBHOOK_DECISION_KEY=${decisionSeed}`, `CMS_PUBLIC_KEY=${cmsPublic}`],
   'webhook.env': [
     `WEBHOOK_DATABASE_URL=postgres://token_vault_customer:${db.wh}@${host}/token_vault_customer`,
     `WEBHOOK_SIGNING_SECRET=${signing}`,
     'WEBHOOK_PREVIOUS_SIGNING_SECRETS=',
     `VAULT_ENCRYPTION_KEY=${randomBytes(32).toString('base64')}`,
     'VAULT_PREVIOUS_ENCRYPTION_KEYS=',
+    `CONTROL_PLANE_DECISION_KEYS=${decisionPublicKey(decisionSeed)}`,
     `CMS_PUBLIC_KEY=${cmsPublic}`,
   ],
   'cms-api.env': [`CMS_DATABASE_URL=postgres://token_vault_cms:${db.cms}@${host}/token_vault_cms`, `CMS_SIGNING_PRIVATE_KEY=${escape(cms.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString())}`, `CMS_JWT_SECRET=${secret()}`],

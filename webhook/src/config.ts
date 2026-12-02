@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { parseDecisionKey } from './security/decision';
 import { resolve } from 'node:path';
 import { DEFAULT_WEBHOOK_INSTANCE_ID } from '@token-vault/shared';
 import { parseUpstreamModes, type UpstreamMode } from './upstream-modes';
@@ -108,6 +109,18 @@ const { defaultMode, providerModes } = modes;
 // so the webhook can switch first and the control plane after, without failed requests.
 const signingSecret = required('WEBHOOK_SIGNING_SECRET', 32);
 const previousSigningSecrets = (process.env.WEBHOOK_PREVIOUS_SIGNING_SECRETS ?? '').split(',').map((v) => v.trim()).filter((v) => v && v !== signingSecret);
+
+// Control-plane decision keys (hardening H2): with at least one, every internal request must carry a
+// decision signed by the control plane. Public keys only ("ed25519:<x>"), comma-separated during a rotation.
+const decisionKeysText = process.env.CONTROL_PLANE_DECISION_KEYS_FILE ? readFileSync(process.env.CONTROL_PLANE_DECISION_KEYS_FILE, 'utf8') : (process.env.CONTROL_PLANE_DECISION_KEYS ?? '');
+const decisionKeys = decisionKeysText.split(/[,\n]/).map((v) => v.trim()).filter(Boolean).map((v, i) => {
+  try {
+    return parseDecisionKey(v);
+  } catch (e) {
+    console.error(`[vault] CONTROL_PLANE_DECISION_KEYS entry ${i + 1}: ${(e as Error).message}`);
+    process.exit(1);
+  }
+});
 if (previousSigningSecrets.some((v) => v.length < 32)) {
   console.error('[vault] every WEBHOOK_PREVIOUS_SIGNING_SECRETS entry must be at least 32 characters.');
   process.exit(1);
@@ -121,6 +134,11 @@ export const config = {
   signingSecret,
   /** Accepted when verifying the control plane: the current secret, then previous ones during a rotation. */
   signingSecrets: [signingSecret, ...previousSigningSecrets],
+  /**
+   * Public keys of the control plane's decision signer. Non-empty: every internal request must carry a
+   * valid decision (x-tv-decision) besides the HMAC signature. Empty: decisions are not checked (warned at start-up).
+   */
+  decisionKeys,
   /** Current environment AES-256 key (env-mode sealing, env-mode fingerprints); null with a KMS and no legacy key. */
   get encryptionKey(): Buffer | null {
     return this.keyring?.current.key ?? null;

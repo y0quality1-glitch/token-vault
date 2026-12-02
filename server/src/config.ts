@@ -154,6 +154,8 @@ export const config = {
    * /.well-known/jwks.json, so verifiers pick up a new key without configuration.
    */
   decisionSigningKey: process.env.DECISION_SIGNING_KEY ?? '',
+  /** Seed of the Ed25519 key that signs a decision for every webhook request (hardening H2). Unset: derived from AUDIT_SIGNING_KEY. */
+  webhookDecisionKey: process.env.WEBHOOK_DECISION_KEY ?? '',
   /** How long a decision token (and the decision it carries) is valid. */
   decisionTokenTtlS: Math.min(Math.max(Number(process.env.DECISION_TOKEN_TTL_S ?? 120) || 120, 10), 900),
   /**

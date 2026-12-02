@@ -9,7 +9,9 @@ import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { existsSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { decisionPublicKey, newDecisionSeed } from '../../scripts/lib/webhook-decision-key.mjs';
 
+const decisionSeed = newDecisionSeed();
 const out = resolve(dirname(fileURLToPath(import.meta.url)), '.env');
 if (existsSync(out) && !process.argv.includes('--force')) {
   console.error(`[compose] ${out} already exists. Keep it: VAULT_ENCRYPTION_KEY decrypts the stored credentials.`);
@@ -42,6 +44,9 @@ const lines = [
   '# Control plane <-> customer webhook request signing (shared; rotate with the documented steps)',
   `WEBHOOK_SIGNING_SECRET=${secret()}`,
   'WEBHOOK_PREVIOUS_SIGNING_SECRETS=',
+  '# Seed of the key that signs a decision for every webhook request (control plane only); the webhook pins its public key',
+  `WEBHOOK_DECISION_KEY=${decisionSeed}`,
+  `CONTROL_PLANE_DECISION_KEYS=${decisionPublicKey(decisionSeed)}`,
   '# Control plane audit-chain signatures',
   `AUDIT_SIGNING_KEY=${secret()}`,
   '# Signs console sign-in sessions (JWT); required in production',

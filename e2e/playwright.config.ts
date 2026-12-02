@@ -1,3 +1,4 @@
+import { decisionPublicKey, newDecisionSeed } from '../scripts/lib/webhook-decision-key.mjs';
 import { defineConfig, devices } from '@playwright/test';
 import { createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
@@ -13,6 +14,8 @@ import { resolve } from 'node:path';
 process.env.WEBHOOK_SIGNING_SECRET ??= randomBytes(32).toString('base64url');
 process.env.VAULT_ENCRYPTION_KEY ??= randomBytes(32).toString('base64');
 process.env.AUDIT_SIGNING_KEY ??= randomBytes(32).toString('base64url');
+// Hardening H2: the control plane signs a decision for every webhook request; the webhook pins the public key.
+process.env.WEBHOOK_DECISION_KEY ??= newDecisionSeed();
 // The CMS signs published definitions with an Ed25519 key generated for this run.
 process.env.CMS_SIGNING_PRIVATE_KEY ??= generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
 // The control plane and the webhook pin the matching public key and pull the signed catalog.
@@ -73,6 +76,7 @@ export default defineConfig({
         VAULT_ENCRYPTION_KEY: process.env.VAULT_ENCRYPTION_KEY,
         WEBHOOK_INSTANCE_ID: 'whi_local_customer_vault',
         WEBHOOK_DATABASE_URL: webhookDatabaseUrl,
+        CONTROL_PLANE_DECISION_KEYS: decisionPublicKey(process.env.WEBHOOK_DECISION_KEY),
         SEED_MODE: 'reset',
         // Points the one-time legacy JSON import at a path that never exists.
         WEBHOOK_DATA_FILE: resolve(LOG_DIR, 'no-legacy-store.json'),
@@ -100,6 +104,7 @@ export default defineConfig({
         PORT: '4000',
         WEBHOOK_SIGNING_SECRET: process.env.WEBHOOK_SIGNING_SECRET,
         AUDIT_SIGNING_KEY: process.env.AUDIT_SIGNING_KEY,
+        WEBHOOK_DECISION_KEY: process.env.WEBHOOK_DECISION_KEY,
         DEFAULT_WEBHOOK_URL: 'http://localhost:4100',
         DATABASE_URL: databaseUrl,
         SEED_MODE: 'reset',

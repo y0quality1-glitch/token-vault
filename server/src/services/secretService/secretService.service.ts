@@ -932,7 +932,7 @@ export default class SecretService extends BaseServices<SecretEntity, SecretView
 
     let res;
     try {
-      res = await callWebhook<{ version: number; payload: SecretPayload }>(await this.webhookOf(ctx.org.id, s), 'POST', '/internal/v1/secrets/read', { org_id: ctx.org.id, secret_id: s.id, value_ref: v.valueRef, ...(dto.fields?.length ? { fields: dto.fields } : {}) });
+      res = await callWebhook<{ version: number; payload: SecretPayload }>(await this.webhookOf(ctx.org.id, s), 'POST', '/internal/v1/secrets/read', { org_id: ctx.org.id, secret_id: s.id, value_ref: v.valueRef, ...(dto.fields?.length ? { fields: dto.fields } : {}) }, { decision: { act: { type: 'USER', id: ctx.user.id, name: ctx.user.fullName }, purpose: 'reveal' } });
     } catch (e) {
       webhookFailure(e, 'Nothing was retrieved.');
     }

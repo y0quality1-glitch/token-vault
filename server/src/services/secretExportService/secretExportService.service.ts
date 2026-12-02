@@ -154,7 +154,7 @@ export default class SecretExportService {
       if (!webhook) throw new HttpError(409, 'WEBHOOK_NOT_FOUND', `The webhook holding ${s.name} no longer exists`);
       let res;
       try {
-        res = await callWebhook<{ payload: SecretPayload }>(webhook, 'POST', '/internal/v1/secrets/read', { org_id: ctx.org.id, secret_id: s.id, value_ref: v.valueRef });
+        res = await callWebhook<{ payload: SecretPayload }>(webhook, 'POST', '/internal/v1/secrets/read', { org_id: ctx.org.id, secret_id: s.id, value_ref: v.valueRef }, { decision: { act: { type: 'USER', id: ctx.user.id, name: ctx.user.fullName }, purpose: 'export' } });
       } catch (e) {
         if (e instanceof WebhookUnavailableError) throw new HttpError(503, 'WEBHOOK_UNAVAILABLE', `${e.message}. Nothing was exported.`);
         throw e;

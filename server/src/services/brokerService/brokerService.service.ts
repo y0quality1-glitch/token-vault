@@ -466,7 +466,7 @@ export async function executeAgentRequest(ctx: ExecuteContext): Promise<{ status
 
   let wh;
   try {
-    wh = await callWebhook(webhook, 'POST', '/internal/v1/execute', claims);
+    wh = await callWebhook(webhook, 'POST', '/internal/v1/execute', claims, { decision: { act: { type: 'AGENT', id: agent.id, name: agent.name }, purpose: `execute:${operation.id}`, requestId } });
   } catch (e) {
     const err = e as WebhookUnavailableError;
     const reasonCode = err instanceof WebhookUnavailableError ? err.reason : 'UNREACHABLE';

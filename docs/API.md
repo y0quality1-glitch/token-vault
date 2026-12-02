@@ -35,6 +35,7 @@ Authenticated with the `tv_session` httpOnly cookie, which is set by `POST /auth
 | POST | `/member/save` | `members:manage` | `{id, role}`; the last owner cannot be demoted |
 | POST | `/dashboard/getdata` | any role | overview aggregation |
 | POST | `/webhook/getall` | any role | |
+| GET | `/webhook/decisionKey` | any role | `{publicKey, kid, env}`: the key each customer webhook pins (`CONTROL_PLANE_DECISION_KEYS`); also public at `GET /.well-known/token-vault-webhook-key` |
 | POST | `/webhook/save` | `webhook:manage` | without `id`, step 1: returns a `PENDING` webhook and a one-time `registrationChallenge` |
 | GET | `/webhook/getbyid/:id` | any role | |
 | POST | `/webhook/save` | `webhook:manage` | with `id`, step 2 / later changes: `authenticationType` (`MTLS` needs an `https://` URL and a control-plane client certificate) and `endpointUrl` (audited `webhook.endpoint_changed`) |

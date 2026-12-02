@@ -50,6 +50,8 @@ async function main() {
     console.log(`[vault] Customer webhook runtime listening on ${config.tls ? 'https' : 'http'}://localhost:${config.port}${config.tls?.clientCa ? ` (client certificates required on /internal${config.tls.allowedClients.length ? `; allowed: ${config.tls.allowedClients.join(', ')}` : ''})` : ''}`);
     console.log(`[vault] instance=${config.instanceId} upstream=${config.githubMode}${Object.keys(config.providerModes).length ? ` (${Object.entries(config.providerModes).map(([k, v]) => `${k}=${v}`).join(",")})` : ""} key_ref=${config.encryptionKeyRef} store=postgres`);
     console.log(catalogSync ? `[vault] provider catalog ${config.cmsCatalogUrl} (pinned keys ${catalogSync.status.keyIds.join(', ')})` : '[vault] provider catalog: bundled definitions only (CMS_CATALOG_URL not set)');
+    if (config.decisionKeys.length) console.log(`[vault] control-plane decisions required (${config.decisionKeys.length} key${config.decisionKeys.length > 1 ? 's' : ''} pinned)`);
+    else console.warn('[vault] WARNING: CONTROL_PLANE_DECISION_KEYS is not set: requests are checked with the shared HMAC secret only. Pin the control plane key (GET <control plane>/.well-known/token-vault-webhook-key).');
   });
 
   const shutdown = (signal: string) => {
