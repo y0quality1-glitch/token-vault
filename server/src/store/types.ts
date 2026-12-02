@@ -8,6 +8,11 @@ import type { Agent, Grant, Integration, Role, User, Webhook } from '@token-vaul
  */
 export interface UserRecord extends User {
   passwordHash: string;
+  mfaTotpSecret?: string | null;
+  mfaTotpPending?: string | null;
+  mfaLastStep?: number | null;
+  mfaRecoveryCodes?: { hash: string; usedAt: string | null }[];
+  passwordChangedAt?: string | null;
 }
 
 export interface MemberRecord {
@@ -24,6 +29,12 @@ export interface SessionRecord {
   organizationId: string | null;
   createdAt: string;
   expiresAt: string;
+  id?: string | null;
+  mfaPending?: boolean;
+  mfaVerifiedAt?: string | null;
+  lastSeenAt?: string | null;
+  sourceIp?: string | null;
+  userAgent?: string | null;
 }
 
 export type WebhookRecord = Webhook;

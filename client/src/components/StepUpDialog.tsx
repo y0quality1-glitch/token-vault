@@ -1,0 +1,89 @@
+import { useEffect, useRef, useState } from 'react';
+import { ShieldCheck } from 'lucide-react';
+import { useAuth } from '@/context/AuthContext';
+import { ApiError, setStepUpHandler } from '@/lib/api';
+import { Button } from '@/components/ui/button';
+import { Field, Input } from '@/components/ui/form';
+import { Callout } from '@/components/ui/feedback';
+import { Dialog } from '@/components/ui/dialog';
+
+/**
+ * Step-up (hardening H1a): when a sensitive action needs a recent second factor, the API client asks
+ * here; the user enters a code, and the action is retried. Cancelling leaves the action refused.
+ */
+export function StepUpDialog() {
+  const { verifyMfa } = useAuth();
+  const [open, setOpen] = useState(false);
+  const [message, setMessage] = useState('');
+  const [code, setCode] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const resolver = useRef<((ok: boolean) => void) | null>(null);
+
+  useEffect(() => {
+    setStepUpHandler(
+      (msg) =>
+        new Promise<boolean>((resolve) => {
+          resolver.current = resolve;
+          setMessage(msg);
+          setCode('');
+          setError(null);
+          setOpen(true);
+        }),
+    );
+    return () => setStepUpHandler(null);
+  }, []);
+
+  const finish = (ok: boolean) => {
+    setOpen(false);
+    resolver.current?.(ok);
+    resolver.current = null;
+  };
+
+  return (
+    <Dialog
+      open={open}
+      onClose={() => finish(false)}
+      title={
+        <span className="flex items-center gap-2">
+          <ShieldCheck className="h-5 w-5 text-brand-600" /> Confirm it is you
+        </span>
+      }
+      description={message}
+      footer={
+        <>
+          <Button variant="outline" onClick={() => finish(false)}>
+            Cancel
+          </Button>
+          <Button
+            loading={busy}
+            disabled={!code.trim()}
+            onClick={async () => {
+              setBusy(true);
+              setError(null);
+              try {
+                await verifyMfa(code.trim());
+                finish(true);
+              } catch (e) {
+                setError(e instanceof ApiError ? e.message : 'That code did not work');
+                setCode('');
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Confirm
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        {error && <Callout tone="danger">{error}</Callout>}
+        <Field label="Code from your authenticator app (or a recovery code)" htmlFor="step-up-code">
+          <Input id="step-up-code" autoFocus autoComplete="one-time-code" className="font-mono tracking-widest" value={code} onChange={(e) => setCode(e.target.value)} placeholder="123456" />
+        </Field>
+        <p className="text-xs text-slate-500">Sensitive actions (revealing or exporting values, granting secrets, changing roles or trusted identities) need a code entered within the last 5 minutes.</p>
+      </div>
+    </Dialog>
+  );
+}

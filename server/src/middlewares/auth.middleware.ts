@@ -5,6 +5,7 @@ import { forbidden, unauthorized } from '../lib/errors';
 import { orgRepo, sessionRepo } from '../store/repos';
 import type { UserRecord } from '../store/types';
 import type { AdminContext } from '../types/express';
+import { mfaRequiredFor } from '../services/authService/authService.service';
 import { verifyjwt } from '../utils/jwt/jwt';
 
 export function readCookie(req: Request, name: string): string | undefined {
@@ -41,8 +42,15 @@ export function sessionToken(req: Request): string | undefined {
  * Admin console session (template: auth.middleware). The JWT's signature and expiry are checked
  * first, then the session row (hashed token; logout and expiry end it server-side, and it holds
  * the selected organization). Agents never use this path.
+ *
+ * Hardening H1a, on top:
+ *  - idle timeout: a session unused for the organization's idle minutes (default 30) ends;
+ *  - a session whose second factor is still pending opens only the MFA routes (401 MFA_REQUIRED);
+ *  - in an organization that requires MFA for the member's role, a member without it can only
+ *    enroll (403 MFA_ENROLLMENT_REQUIRED).
+ * `requireSessionForMfa` is the lenient form for the sign-in and enrollment routes themselves.
  */
-export async function requireSession(req: Request, _res: Response, next: NextFunction) {
+async function loadSession(req: Request, lenient: boolean) {
   const token = sessionToken(req);
   const claims = token ? verifyjwt(token) : null;
   if (!token) throw unauthorized();
@@ -62,7 +70,60 @@ export async function requireSession(req: Request, _res: Response, next: NextFun
       role = member.role;
     }
   }
+  const idleMs = (org?.sessionIdleMinutes ?? config.sessionIdleMinutes) * 60_000;
+  const lastSeen = Date.parse(session.lastSeenAt ?? session.createdAt);
+  if (Date.now() - lastSeen > idleMs) {
+    await sessionRepo.deleteSession(token);
+    const e = unauthorized('You were signed out after a period of inactivity. Please sign in again.');
+    e.code = 'SESSION_IDLE';
+    throw e;
+  }
+  if (Date.now() - lastSeen > 60_000) await sessionRepo.touchSession(session.tokenHash);
+  if (!lenient) {
+    if (session.mfaPending) {
+      const e = unauthorized('Enter the code from your authenticator app to finish signing in.');
+      e.code = 'MFA_REQUIRED';
+      throw e;
+    }
+    if (!user.mfaEnabledAt && mfaRequiredFor(org, role)) {
+      const e = forbidden(`${org?.name ?? 'This organization'} requires a second factor for your role. Set up an authenticator app under Account → Security.`);
+      e.code = 'MFA_ENROLLMENT_REQUIRED';
+      throw e;
+    }
+  }
   req.ctx = { session, user, org, role };
+}
+
+export async function requireSession(req: Request, _res: Response, next: NextFunction) {
+  await loadSession(req, false);
+  next();
+}
+
+/** Signed in with a password, second factor possibly still pending or not yet enrolled: the MFA and session routes only. */
+export async function requireSessionForMfa(req: Request, _res: Response, next: NextFunction) {
+  await loadSession(req, true);
+  next();
+}
+
+/** How recent the second factor must be for sensitive actions. */
+export const STEP_UP_WINDOW_MS = 5 * 60_000;
+
+/**
+ * Step-up for sensitive actions (revealing or exporting values, granting secrets, trusting identities,
+ * changing roles and security settings): a user with a second factor must have entered it within the
+ * last 5 minutes (403 MFA_STEP_UP_REQUIRED; the console asks for a code and retries). Users without a
+ * second factor pass, unless their organization requires one (then they could not get here).
+ */
+export function requireRecentMfa(req: Request, _res: Response, next: NextFunction) {
+  const ctx = req.ctx;
+  if (ctx?.user.mfaEnabledAt) {
+    const at = ctx.session.mfaVerifiedAt ? Date.parse(ctx.session.mfaVerifiedAt) : 0;
+    if (Date.now() - at > STEP_UP_WINDOW_MS) {
+      const e = forbidden('Confirm it is you: enter the code from your authenticator app.');
+      e.code = 'MFA_STEP_UP_REQUIRED';
+      throw e;
+    }
+  }
   next();
 }
 

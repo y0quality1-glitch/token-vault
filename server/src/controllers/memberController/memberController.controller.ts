@@ -1,7 +1,7 @@
 import { PERMISSIONS } from '@token-vault/shared';
 import { APP_ROUTES } from '../../core/AppRoutes';
 import { MemberDto } from '../../databases/repository/member/member.dto';
-import { orgCtx, requirePermission } from '../../middlewares/auth.middleware';
+import { orgCtx, requirePermission, requireRecentMfa } from '../../middlewares/auth.middleware';
 import { validationMiddleware } from '../../middlewares/validation.middleware';
 import MemberService from '../../services/memberService/memberService.service';
 import { BaseController } from '../baseController';
@@ -19,6 +19,6 @@ export class MemberController extends BaseController {
 
   protected _initialiseRoutes(): void {
     this.route('post', '/getall', [], (req) => this.service.list(orgCtx(req).org.id, req.body ?? {}));
-    this.route('post', '/save', [requirePermission(PERMISSIONS.MEMBERS_MANAGE), validationMiddleware(MemberDto)], (req) => this.service.setRole(orgCtx(req), req.body as MemberDto));
+    this.route('post', '/save', [requirePermission(PERMISSIONS.MEMBERS_MANAGE), requireRecentMfa, validationMiddleware(MemberDto)], (req) => this.service.setRole(orgCtx(req), req.body as MemberDto));
   }
 }

@@ -18,7 +18,15 @@ export interface Organization {
   emergencyStoppedAt?: ISODate | null;
   emergencyStoppedBy?: string | null;
   emergencyStopReason?: string | null;
+  /** Who must sign in with a second factor: nobody, members with an administrative role, or everyone. */
+  mfaRequirement?: MfaRequirement;
+  /** Console sessions end after this many minutes without activity. */
+  sessionIdleMinutes?: number;
 }
+
+export type MfaRequirement = 'off' | 'admins' | 'all';
+/** Roles counted as administrative for `mfaRequirement: 'admins'`. */
+export const MFA_ADMIN_ROLES = ['OWNER', 'VAULT_ADMIN', 'SECURITY_ADMIN'] as const;
 
 export interface User {
   id: string;
@@ -26,6 +34,8 @@ export interface User {
   fullName: string;
   status: 'ACTIVE' | 'DISABLED';
   createdAt: ISODate;
+  /** When the user turned on a second factor (TOTP); null: password only. */
+  mfaEnabledAt?: ISODate | null;
 }
 
 export interface OrganizationMembership {
@@ -52,6 +62,19 @@ export interface SessionInfo {
   currentOrganization: Organization | null;
   role: Role | null;
   permissions: string[];
+  /** Second factor of this session: enrolled, whether it must still be entered, whether enrollment is required, and when it was last entered. */
+  mfa?: { enrolled: boolean; pending: boolean; enrollmentRequired: boolean; verifiedAt: ISODate | null; recoveryCodesLeft: number };
+}
+
+/** A console session of the signed-in user (Account → Security). */
+export interface ConsoleSession {
+  id: string;
+  current: boolean;
+  createdAt: ISODate;
+  lastSeenAt: ISODate | null;
+  expiresAt: ISODate;
+  sourceIp: string | null;
+  userAgent: string | null;
 }
 
 // ---------------------------------------------------------------- Webhook

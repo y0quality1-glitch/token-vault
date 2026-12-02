@@ -3,7 +3,7 @@ import { PERMISSIONS } from '@token-vault/shared';
 import { AGENT_ROUTES, APP_ROUTES } from '../../core/AppRoutes';
 import { TestWorkloadTokenDto, WorkloadIdentityDto } from '../../databases/repository/workloadIdentity/workloadIdentity.dto';
 import { normalizeIp } from '../../lib/net';
-import { orgCtx, requirePermission } from '../../middlewares/auth.middleware';
+import { orgCtx, requirePermission, requireRecentMfa } from '../../middlewares/auth.middleware';
 import { validationMiddleware } from '../../middlewares/validation.middleware';
 import WorkloadIdentityService from '../../services/workloadIdentityService/workloadIdentityService.service';
 import { BaseController, Reply } from '../baseController';
@@ -25,11 +25,11 @@ export class WorkloadIdentityController extends BaseController {
 
   protected _initialiseRoutes(): void {
     this.route('post', '/getall', [], (req) => this.service.list(orgCtx(req).org.id));
-    this.route('post', '/save', [requirePermission(PERMISSIONS.POLICY_MANAGE), validationMiddleware(WorkloadIdentityDto)], async (req) => {
+    this.route('post', '/save', [requirePermission(PERMISSIONS.POLICY_MANAGE), requireRecentMfa, validationMiddleware(WorkloadIdentityDto)], async (req) => {
       const { identity, created } = await this.service.save(orgCtx(req), req.body as WorkloadIdentityDto);
       return new Reply(identity, created ? 201 : 200);
     });
-    this.route('delete', '/delete/:id', [requirePermission(PERMISSIONS.POLICY_MANAGE)], async (req) => {
+    this.route('delete', '/delete/:id', [requirePermission(PERMISSIONS.POLICY_MANAGE), requireRecentMfa], async (req) => {
       await this.service.remove(orgCtx(req), String(req.params.id));
       return null;
     });

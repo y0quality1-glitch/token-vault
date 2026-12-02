@@ -13,7 +13,7 @@ export function SelectOrgPage() {
   const [pending, setPending] = useState<string | null>(null);
 
   if (loading) return <Spinner className="min-h-screen" />;
-  if (!session) return <Navigate to="/login" replace />;
+  if (!session || session.mfa?.pending) return <Navigate to="/login" replace />;
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">

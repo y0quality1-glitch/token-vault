@@ -107,6 +107,8 @@ export const config = {
   /** How often every stored credential is re-tested with its provider (default 6 h; 0 = never). */
   credentialCheckIntervalMs: Number(process.env.CREDENTIAL_CHECK_INTERVAL_MS ?? 6 * 3600_000),
   sessionTtlMs: 8 * 60 * 60 * 1000,
+  /** Console sessions end after this many minutes without activity (organizations can set their own, 5–480). */
+  sessionIdleMinutes: Math.min(480, Math.max(5, Number(process.env.SESSION_IDLE_MINUTES ?? 30))),
   /** HS256 key for session tokens (JWT); see SESSION_JWT_SECRET. */
   sessionJwtSecret,
   isProduction,

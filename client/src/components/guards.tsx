@@ -9,7 +9,11 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   const location = useLocation();
   if (loading) return <Spinner className="min-h-screen" label="Loading Token Vault…" />;
   if (!session) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  // Password accepted, second factor still to enter.
+  if (session.mfa?.pending) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
   if (!session.currentOrganization) return <Navigate to="/select-org" replace />;
+  // The organization requires a second factor for this role: set it up before anything else.
+  if (session.mfa?.enrollmentRequired && location.pathname !== '/settings/security') return <Navigate to="/settings/security" replace />;
   return <>{children}</>;
 }
 

@@ -21,4 +21,26 @@ export class UserEntity extends BaseEntity {
 
   @tsColumn('created_at')
   createdAt!: string;
+
+  /** Hardening H1a: TOTP secret, sealed with the settings key and bound to this user (never returned). */
+  @Column({ name: 'mfa_totp_secret', type: 'text', nullable: true })
+  mfaTotpSecret!: string | null;
+
+  /** A secret being enrolled, until the first code confirms it. */
+  @Column({ name: 'mfa_totp_pending', type: 'text', nullable: true })
+  mfaTotpPending!: string | null;
+
+  @tsColumn('mfa_enabled_at', true)
+  mfaEnabledAt!: string | null;
+
+  /** The last accepted TOTP time step: a code is accepted once. */
+  @Column({ name: 'mfa_last_step', type: 'bigint', nullable: true, transformer: { to: (v: number | null) => v, from: (v: string | null) => (v == null ? null : Number(v)) } })
+  mfaLastStep!: number | null;
+
+  /** One-time recovery codes: SHA-256 hashes, with when each was used. */
+  @Column({ name: 'mfa_recovery_codes', type: 'jsonb', default: () => "'[]'::jsonb" })
+  mfaRecoveryCodes!: { hash: string; usedAt: string | null }[];
+
+  @tsColumn('password_changed_at', true)
+  passwordChangedAt!: string | null;
 }

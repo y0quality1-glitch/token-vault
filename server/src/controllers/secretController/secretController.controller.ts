@@ -3,7 +3,7 @@ import { PERMISSIONS } from '@token-vault/shared';
 import { APP_ROUTES } from '../../core/AppRoutes';
 import { CancelCertificateDto, CertificateRequestDto, CompleteCertificateDto, KeyVersionDto, RetrieveSecretDto, SaveSecretDto, SecretLifecycleDto, SecretVersionDto, UpdateSecretValueDto } from '../../databases/repository/secret/secret.dto';
 import { RotateSecretDto } from '../../databases/repository/secret/secretLifecycle.dto';
-import { orgCtx, requirePermission } from '../../middlewares/auth.middleware';
+import { orgCtx, requirePermission, requireRecentMfa } from '../../middlewares/auth.middleware';
 import { validationMiddleware } from '../../middlewares/validation.middleware';
 import SecretService from '../../services/secretService/secretService.service';
 import SecretImportService, { type ImportRequest } from '../../services/secretImportService/secretImportService.service';
@@ -64,7 +64,7 @@ export class SecretController extends BaseController {
     this.route('post', '/import', [requirePermission(P.SECRET_CREATE)], (req) => this.importer.import(orgCtx(req), importRequest(req.body)));
     this.route('post', '/getRotations', [requirePermission(P.SECRET_READ_METADATA)], (req) => this.service.rotations(orgCtx(req).org.id, req.body ?? {}));
     // secret:retrieve is checked by the service, so refusals are audited as secret.access_denied.
-    this.route('post', '/retrieve', [requirePermission(P.SECRET_READ_METADATA), validationMiddleware(RetrieveSecretDto)], (req) => this.service.retrieve(orgCtx(req), req.body as RetrieveSecretDto));
+    this.route('post', '/retrieve', [requirePermission(P.SECRET_READ_METADATA), requireRecentMfa, validationMiddleware(RetrieveSecretDto)], (req) => this.service.retrieve(orgCtx(req), req.body as RetrieveSecretDto));
     this.route('post', '/rollback', [requirePermission(P.SECRET_MANAGE_VERSIONS), validationMiddleware(SecretVersionDto)], (req) => this.service.rollback(orgCtx(req), req.body as SecretVersionDto));
     this.route('post', '/destroyVersion', [requirePermission(P.SECRET_MANAGE_VERSIONS), validationMiddleware(SecretVersionDto)], (req) => this.service.destroyVersion(orgCtx(req), req.body as SecretVersionDto));
     this.route('post', '/activate', [requirePermission(P.SECRET_UPDATE_METADATA), validationMiddleware(SecretLifecycleDto)], (req) => this.service.activate(orgCtx(req), req.body as SecretLifecycleDto));

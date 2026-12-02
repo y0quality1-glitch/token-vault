@@ -1,3 +1,4 @@
+import { StepUpDialog } from '@/components/StepUpDialog';
 import { useEffect, useRef, useState } from 'react';
 import { loadProviders } from '@/lib/providers';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
@@ -97,6 +98,7 @@ const NAV: NavGroup[] = [
     label: 'Settings',
     icon: Settings,
     children: [
+      { label: 'Security', to: '/settings/security' },
       { label: 'Organization', to: '/settings/organization' },
       { label: 'Members & Roles', to: '/settings/members' },
       { label: 'API Clients', to: '/settings/api-clients' },
@@ -340,6 +342,7 @@ export function AppShell() {
         <EmergencyStopBanner />
         <main className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8">
           <Outlet />
+          <StepUpDialog />
         </main>
       </div>
     </div>

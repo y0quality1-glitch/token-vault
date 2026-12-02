@@ -18,4 +18,25 @@ export class UserLoginsEntity extends BaseEntity {
 
   @tsColumn('expires_at')
   expiresAt!: string;
+
+  /** Public id (a prefix of the token hash): lists and revocation, never the token. */
+  @Column({ name: 'id', type: 'text', nullable: true })
+  id!: string | null;
+
+  /** Password accepted, second factor not yet entered: only MFA routes are open. */
+  @Column({ name: 'mfa_pending', type: 'boolean', default: false })
+  mfaPending!: boolean;
+
+  /** When the second factor was last entered in this session (step-up for sensitive actions). */
+  @tsColumn('mfa_verified_at', true)
+  mfaVerifiedAt!: string | null;
+
+  @tsColumn('last_seen_at', true)
+  lastSeenAt!: string | null;
+
+  @Column({ name: 'source_ip', type: 'text', nullable: true })
+  sourceIp!: string | null;
+
+  @Column({ name: 'user_agent', type: 'text', nullable: true })
+  userAgent!: string | null;
 }

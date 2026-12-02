@@ -1,7 +1,7 @@
 import { PERMISSIONS } from '@token-vault/shared';
 import { APP_ROUTES } from '../../core/AppRoutes';
 import { UserIssuerDto, VerifyUserTokenDto } from '../../databases/repository/userIssuer/userIssuer.dto';
-import { orgCtx, requirePermission } from '../../middlewares/auth.middleware';
+import { orgCtx, requirePermission, requireRecentMfa } from '../../middlewares/auth.middleware';
 import { validationMiddleware } from '../../middlewares/validation.middleware';
 import UserIssuerService from '../../services/userIssuerService/userIssuerService.service';
 import { BaseController, Reply } from '../baseController';
@@ -21,12 +21,12 @@ export class UserIssuerController extends BaseController {
 
   protected _initialiseRoutes(): void {
     this.route('post', '/getall', [], (req) => this.service.list(orgCtx(req).org.id, req.body ?? {}));
-    this.route('post', '/save', [requirePermission(PERMISSIONS.POLICY_MANAGE), validationMiddleware(UserIssuerDto)], async (req) => {
+    this.route('post', '/save', [requirePermission(PERMISSIONS.POLICY_MANAGE), requireRecentMfa, validationMiddleware(UserIssuerDto)], async (req) => {
       const { issuer, created } = await this.service.save(orgCtx(req), req.body as UserIssuerDto);
       return new Reply(issuer, created ? 201 : 200);
     });
     // Previously 204 with no body; the envelope needs a body, so 200 with details: null.
-    this.route('delete', '/delete/:id', [requirePermission(PERMISSIONS.POLICY_MANAGE)], async (req) => {
+    this.route('delete', '/delete/:id', [requirePermission(PERMISSIONS.POLICY_MANAGE), requireRecentMfa], async (req) => {
       await this.service.remove(orgCtx(req), String(req.params.id));
       return null;
     });

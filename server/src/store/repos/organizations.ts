@@ -14,7 +14,7 @@ export async function findOrganizationBySlug(slug: string, ex: Executor = db): P
   return oneBy(ex, OrganizationEntity, { slug });
 }
 
-export async function updateOrganization(id: string, patch: Partial<Pick<Organization, 'name' | 'environment' | 'updatedAt' | 'emergencyStoppedAt' | 'emergencyStoppedBy' | 'emergencyStopReason'>>, ex: Executor = db) {
+export async function updateOrganization(id: string, patch: Partial<Pick<Organization, 'name' | 'environment' | 'updatedAt' | 'emergencyStoppedAt' | 'emergencyStoppedBy' | 'emergencyStopReason' | 'mfaRequirement' | 'sessionIdleMinutes'>>, ex: Executor = db) {
   return updateRow(ex, OrganizationEntity, { id }, patch);
 }
 
@@ -25,6 +25,11 @@ export async function findUserByEmail(email: string, ex: Executor = db): Promise
 
 export async function getUser(id: string, ex: Executor = db): Promise<UserRecord | null> {
   return oneBy(ex, UserEntity, { id });
+}
+
+/** Second-factor and password fields (hardening H1a). */
+export async function updateUserSecurity(id: string, patch: Partial<Pick<UserRecord, 'mfaTotpSecret' | 'mfaTotpPending' | 'mfaEnabledAt' | 'mfaLastStep' | 'mfaRecoveryCodes' | 'passwordHash' | 'passwordChangedAt'>>, ex: Executor = db) {
+  await ex.update(UserEntity, { id }, patch as never);
 }
 
 /** Display names for a set of user IDs (creators, owners, revokers). */

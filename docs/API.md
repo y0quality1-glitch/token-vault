@@ -2,6 +2,8 @@
 
 ## Admin API: `/api/v1`
 
+**Step-up.** Sensitive actions need a second factor entered within the last 5 minutes when the user has one (403 `MFA_STEP_UP_REQUIRED`; the console asks for a code and retries): `/secret/retrieve` (reveal), `/secretExport/request` and `/prepare`, `/secretAccess/save`, `/member/save`, `/userIssuer/save` and `/delete`, `/workloadIdentity/save` and `/delete`, `/organization/liftEmergencyStop` and `/organization/security`. Sessions end after `sessionIdleMinutes` without activity (401 `SESSION_IDLE`) and at most 8 hours after sign-in.
+
 Authenticated with the `tv_session` httpOnly cookie, which is set by `POST /auth/login` (a JWT recorded as a server-side session; API clients may send it as `Authorization: Bearer`). Org-scoped routes require a selected organization. Mutations are guarded by the RBAC matrix in `shared/src/rbac.ts`. The API follows the service template in [fileStructure.md](fileStructure.md); browse it at `/api-docs/` (OpenAPI: `/api-docs.json`).
 
 **Routes.** Lists are `POST /<module>/getall` (filters in the JSON body, same names as the table's filters; also `pageNumber` from 1, `pageSize` up to 500 (the default), and `search`; the payload adds `total`, the number of matches across pages, also sent as `totalRecords`), a record is `GET /<module>/getbyid/:id`, create and update are `POST /<module>/save` (with `id`: update), and other actions are `POST /<module>/<action>` with `{ id, … }` in the body.
@@ -16,13 +18,19 @@ Authenticated with the `tv_session` httpOnly cookie, which is set by `POST /auth
 
 | Method | Path | Permission | Notes |
 | --- | --- | --- | --- |
-| POST | `/auth/login` | public | `{email, password}` → session info; auto-selects the org when the user has exactly one |
+| POST | `/auth/login` | public | `{email, password}` → session info; auto-selects the org when the user has exactly one. With a second factor, `mfa.pending` is true and only the MFA routes, `/auth/me`, `/auth/selectOrganization` and `/auth/logout` answer until `/auth/mfa/verify` (others: 401 `MFA_REQUIRED`). Failed attempts are throttled per email and per address (429 `TOO_MANY_ATTEMPTS`) |
 | POST | `/auth/logout` | session | |
-| GET | `/auth/me` | session | user, memberships, current org, role, permissions |
+| GET | `/auth/me` | session | user, memberships, current org, role, permissions, and `mfa: {enrolled, pending, enrollmentRequired, verifiedAt, recoveryCodesLeft}` |
+| POST | `/auth/mfa/verify` | session | `{code}`: a TOTP code or a recovery code. Completes a sign-in, or refreshes the session for sensitive actions (step-up). Each code works once (401 `MFA_CODE_INVALID`) |
+| POST | `/auth/mfa/totp/start` · `/auth/mfa/totp/confirm` | session | Start: `{secret, otpauthUrl}` for an authenticator app. Confirm `{code}`: turns two-step sign-in on and returns `{recoveryCodes}` (ten, shown once) |
+| POST | `/auth/mfa/disable` · `/auth/mfa/recoveryCodes` | session | `{code}`: turn it off (409 `MFA_REQUIRED_BY_ORGANIZATION` when an organization requires it), or get new recovery codes |
+| POST | `/auth/sessions` · `/auth/sessions/revoke` · `/auth/sessions/revokeOthers` | session | The user's console sessions (address, browser, last activity); end one `{id}` or all others |
+| POST | `/auth/changePassword` | session | `{currentPassword, newPassword}`: at least 12 characters, not the email or a common word; the user's other sessions end |
 | POST | `/auth/selectOrganization` | session | `{organizationId}` |
 | POST | `/auth/forgotPassword` | public | placeholder |
 | POST | `/organization/getdata` | any role | the current organization |
 | POST | `/organization/save` | `org:manage` | |
+| POST | `/organization/security` | `org:manage` + recent MFA | `{mfaRequirement?: off \| admins \| all, sessionIdleMinutes? (5–480)}`. Members the requirement covers (admins: Owner, Vault Admin, Security Admin) must set up an authenticator app before anything else (403 `MFA_ENROLLMENT_REQUIRED`). Requiring MFA needs your own second factor first |
 | POST | `/member/getall` | any role | |
 | POST | `/member/save` | `members:manage` | `{id, role}`; the last owner cannot be demoted |
 | POST | `/dashboard/getdata` | any role | overview aggregation |
