@@ -1,3 +1,4 @@
+import { dualControl, changesWorkloadIdentity } from '../../middlewares/dual-control.middleware';
 import type { Request } from 'express';
 import { PERMISSIONS } from '@token-vault/shared';
 import { AGENT_ROUTES, APP_ROUTES } from '../../core/AppRoutes';
@@ -25,11 +26,11 @@ export class WorkloadIdentityController extends BaseController {
 
   protected _initialiseRoutes(): void {
     this.route('post', '/getall', [], (req) => this.service.list(orgCtx(req).org.id));
-    this.route('post', '/save', [requirePermission(PERMISSIONS.POLICY_MANAGE), requireRecentMfa, validationMiddleware(WorkloadIdentityDto)], async (req) => {
+    this.route('post', '/save', [requirePermission(PERMISSIONS.POLICY_MANAGE), requireRecentMfa, validationMiddleware(WorkloadIdentityDto), dualControl('workload_identity', changesWorkloadIdentity)], async (req) => {
       const { identity, created } = await this.service.save(orgCtx(req), req.body as WorkloadIdentityDto);
       return new Reply(identity, created ? 201 : 200);
     });
-    this.route('delete', '/delete/:id', [requirePermission(PERMISSIONS.POLICY_MANAGE), requireRecentMfa], async (req) => {
+    this.route('delete', '/delete/:id', [requirePermission(PERMISSIONS.POLICY_MANAGE), requireRecentMfa, dualControl('workload_identity', changesWorkloadIdentity)], async (req) => {
       await this.service.remove(orgCtx(req), String(req.params.id));
       return null;
     });

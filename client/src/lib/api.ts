@@ -40,13 +40,34 @@ export function setStepUpHandler(h: ((message: string) => Promise<boolean>) | nu
   stepUpHandler = h;
 }
 
-async function request<T>(method: string, path: string, body?: unknown, retried = false): Promise<T> {
+/**
+ * Dual control (hardening H3): a sensitive action answered 202 DUAL_CONTROL_REQUIRED. The console's
+ * dual-control dialog registers here; it waits for another member's approval and then runs the same
+ * request with the approval (`run`), or gives up (throws).
+ */
+export interface HeldAction {
+  approval_id: string;
+  summary: string;
+  reason: string;
+  expires_at: string;
+}
+let dualControlHandler: (<T>(held: HeldAction, run: () => Promise<T>) => Promise<T>) | null = null;
+export function setDualControlHandler(h: typeof dualControlHandler) {
+  dualControlHandler = h;
+}
+
+/** Sends a held request again with its approval (also used by Settings → Admin approvals → Run). */
+export function runApproved<T>(method: string, path: string, body: unknown, approvalId: string): Promise<T> {
+  return request<T>(method, path, body, true, { 'x-tv-approval-id': approvalId });
+}
+
+async function request<T>(method: string, path: string, body?: unknown, retried = false, extraHeaders: Record<string, string> = {}): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`/api/v1${path}`, {
       method,
       credentials: 'same-origin', // httpOnly session cookie; no tokens in JS-accessible storage
-      headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+      headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...extraHeaders },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
@@ -73,7 +94,13 @@ async function request<T>(method: string, path: string, body?: unknown, retried 
     const legacy = (json as { error?: { code?: string; message?: string; details?: unknown } }).error;
     throw new ApiError(status, legacy?.code ?? 'HTTP_' + status, legacy?.message ?? res.statusText, legacy?.details as ApiError['details']);
   }
-  return (envelope ? envelope.details : json) as T;
+  const out = (envelope ? envelope.details : json) as T;
+  const held = out as unknown as (HeldAction & { decision_code?: string }) | null;
+  if (res.status === 202 && held?.decision_code === 'DUAL_CONTROL_REQUIRED') {
+    if (!dualControlHandler) throw new ApiError(202, 'DUAL_CONTROL_REQUIRED', held.reason);
+    return dualControlHandler<T>(held, () => runApproved<T>(method, path, body, held.approval_id));
+  }
+  return out;
 }
 
 export const api = {

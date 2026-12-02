@@ -7,6 +7,8 @@ import { slackInteractionsRouter } from './controllers/slackInteractions.router'
 import { errorMiddleware, notFoundMiddleware } from './core/ApiError';
 import { decisionJwks } from './lib/decision-token';
 import { webhookDecisionPublicKey } from './lib/webhook-decision';
+import { adminRateLimit, agentAuthFailureLimit } from './lib/rate-limit';
+import { config } from './config';
 import { requestLogger } from './middlewares/http.middleware';
 import { registerSlackApprovals } from './services/slackService/slackService.service';
 import { setupSwagger } from './swagger';
@@ -32,7 +34,7 @@ export class App {
   build(): express.Application {
     const app = this.app;
     app.disable('x-powered-by');
-    app.set('trust proxy', 'loopback'); // the Vite dev proxy runs on loopback
+    app.set('trust proxy', config.trustProxy); // default loopback: the Vite dev proxy
     app.use(requestLogger);
     app.use(helmet());
     // Same origin only (the console proxies /api); no cross-origin browser access.
@@ -53,6 +55,9 @@ export class App {
       const k = webhookDecisionPublicKey();
       res.set('cache-control', 'public, max-age=300').json({ publicKey: k.publicKey, kid: k.kid, env: `CONTROL_PLANE_DECISION_KEYS=${k.publicKey}` });
     });
+    // Hardening H3: shared rate limits (database-backed, across instances).
+    app.use(PATH, adminRateLimit);
+    app.use(AGENT_PATH, agentAuthFailureLimit);
     app.use(PATH, ...this.admin.map((c) => c.init().router));
     app.use(AGENT_PATH, ...this.agent.map((c) => c.init().router));
     setupSwagger(app, () => this.routes);

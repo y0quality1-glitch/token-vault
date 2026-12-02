@@ -260,6 +260,8 @@ A refused request answers `DENIED_BY_CUSTOMER` (403); the control plane audits i
 
 - **TLS** at the ingress or load balancer, with `CONSOLE_PUBLIC_URL` set to the console's https URL (OAuth redirects use it).
 - **mTLS** to the webhook (see above), with `WEBHOOK_REQUIRE_TLS=true`.
+- **Client addresses:** behind a load balancer or ingress, set `TRUST_PROXY` on the control plane (`1` for one proxy hop, or the proxies' subnets). Otherwise rate limits and the audit log see the balancer's address, and one busy client can hit the shared limit for everyone.
+- **Dual control:** turn it on under **Settings → Security** for production reveals, production grants, workload identities, policy changes, admin roles and security settings. It needs at least two members who can approve (Owner or Security Admin).
 - **Control-plane decisions** required on every webhook (`CONTROL_PLANE_DECISION_KEYS`, see above), with `WEBHOOK_DECISION_KEY` kept apart from the control plane's other secrets.
 - **Databases:** managed PostgreSQL, one database and role per service. Give the webhook its own server, in the customer's environment. Keep backups of the webhook's database together with its `VAULT_ENCRYPTION_KEY`: one is useless without the other.
 - **Secrets** come from your secrets manager (`overlays/external-secrets`). Rotate them with the documented steps in the README (*Rotating keys*), which need no downtime.

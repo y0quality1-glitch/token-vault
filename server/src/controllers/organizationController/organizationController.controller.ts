@@ -1,3 +1,4 @@
+import { dualControl, relaxesSecurity } from '../../middlewares/dual-control.middleware';
 import { PERMISSIONS } from '@token-vault/shared';
 import { APP_ROUTES } from '../../core/AppRoutes';
 import { EmergencyStopDto, LiftEmergencyStopDto, OrganizationDto } from '../../databases/repository/organization/organization.dto';
@@ -34,6 +35,6 @@ export class OrganizationController extends BaseController {
       this.service.liftEmergencyStop(orgCtx(req), req.body as LiftEmergencyStopDto),
     );
     // Hardening H1a: who must use a second factor, and the idle timeout of console sessions.
-    this.route('post', '/security', [requirePermission(PERMISSIONS.ORG_MANAGE), requireRecentMfa], (req) => new AuthService().setOrganizationSecurity(orgCtx(req) as never, (req.body ?? {}) as { mfaRequirement?: 'off' | 'admins' | 'all'; sessionIdleMinutes?: number }));
+    this.route('post', '/security', [requirePermission(PERMISSIONS.ORG_MANAGE), requireRecentMfa, dualControl('security_settings', relaxesSecurity)], (req) => new AuthService().setOrganizationSecurity(orgCtx(req) as never, (req.body ?? {}) as { mfaRequirement?: 'off' | 'admins' | 'all'; sessionIdleMinutes?: number; dualControl?: string[] }));
   }
 }

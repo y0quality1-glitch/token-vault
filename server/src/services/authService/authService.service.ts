@@ -1,4 +1,4 @@
-import { MFA_ADMIN_ROLES, ROLE_PERMISSIONS, type ConsoleSession, type MfaRequirement, type Organization, type Role, type SessionInfo } from '@token-vault/shared';
+import { DUAL_CONTROL_KINDS, MFA_ADMIN_ROLES, ROLE_PERMISSIONS, type DualControlKind, type ConsoleSession, type MfaRequirement, type Organization, type Role, type SessionInfo } from '@token-vault/shared';
 import { config } from '../../config';
 import type { LoginDto } from '../../databases/repository/auth/auth.dto';
 import { hashSecret, verifySecret } from '../../lib/crypto';
@@ -281,18 +281,20 @@ export default class AuthService {
   // ── organization policy ────────────────────────────────────────
 
   /** POST /organization/security: who must use MFA, and the idle timeout (org:manage, step-up). */
-  async setOrganizationSecurity(ctx: AdminContext & { org: Organization }, body: { mfaRequirement?: MfaRequirement; sessionIdleMinutes?: number }) {
+  async setOrganizationSecurity(ctx: AdminContext & { org: Organization }, body: { mfaRequirement?: MfaRequirement; sessionIdleMinutes?: number; dualControl?: string[] }) {
     const fields: Record<string, string> = {};
     if (body.mfaRequirement !== undefined && !['off', 'admins', 'all'].includes(body.mfaRequirement)) fields.mfaRequirement = 'Choose off, admins or all';
     if (body.sessionIdleMinutes !== undefined && (!Number.isInteger(body.sessionIdleMinutes) || body.sessionIdleMinutes < 5 || body.sessionIdleMinutes > 480)) fields.sessionIdleMinutes = 'Between 5 and 480 minutes';
+    const kinds = DUAL_CONTROL_KINDS.map((k) => k.kind) as string[];
+    if (body.dualControl !== undefined && (!Array.isArray(body.dualControl) || body.dualControl.some((k) => !kinds.includes(k)))) fields.dualControl = `Choose from ${kinds.join(', ')}`;
     if (Object.keys(fields).length) throw badRequest('Request validation failed', { fields });
     // Requiring MFA without having it would lock the person setting it out of everything but enrollment.
     if (body.mfaRequirement && body.mfaRequirement !== 'off' && !ctx.user.mfaEnabledAt) throw new HttpError(409, 'MFA_NOT_ENROLLED', 'Set up your own second factor first (Account → Security)');
     const before = ctx.org;
-    const patch = { ...(body.mfaRequirement ? { mfaRequirement: body.mfaRequirement } : {}), ...(body.sessionIdleMinutes ? { sessionIdleMinutes: body.sessionIdleMinutes } : {}), updatedAt: new Date().toISOString() };
+    const patch = { ...(body.mfaRequirement ? { mfaRequirement: body.mfaRequirement } : {}), ...(body.sessionIdleMinutes ? { sessionIdleMinutes: body.sessionIdleMinutes } : {}), ...(body.dualControl ? { dualControl: [...new Set(body.dualControl)] as DualControlKind[] } : {}), updatedAt: new Date().toISOString() };
     const updated = await orgRepo.updateOrganization(ctx.org.id, patch);
-    const weakened = (before.mfaRequirement ?? 'off') !== 'off' && patch.mfaRequirement === 'off';
-    await recordEvent({ orgId: ctx.org.id, actor: { type: 'USER', id: ctx.user.id, name: ctx.user.fullName }, eventType: 'organization.security_updated', target: { type: 'organization', id: ctx.org.id, name: ctx.org.name }, severity: weakened ? 'warning' : 'info', metadata: { mfaRequirement: { from: before.mfaRequirement ?? 'off', to: updated.mfaRequirement }, sessionIdleMinutes: { from: before.sessionIdleMinutes ?? 30, to: updated.sessionIdleMinutes } } });
+    const weakened = ((before.mfaRequirement ?? 'off') !== 'off' && patch.mfaRequirement === 'off') || (before.dualControl ?? []).some((k) => patch.dualControl && !patch.dualControl.includes(k));
+    await recordEvent({ orgId: ctx.org.id, actor: { type: 'USER', id: ctx.user.id, name: ctx.user.fullName }, eventType: 'organization.security_updated', target: { type: 'organization', id: ctx.org.id, name: ctx.org.name }, severity: weakened ? 'warning' : 'info', metadata: { mfaRequirement: { from: before.mfaRequirement ?? 'off', to: updated.mfaRequirement }, sessionIdleMinutes: { from: before.sessionIdleMinutes ?? 30, to: updated.sessionIdleMinutes }, dualControl: { from: before.dualControl ?? [], to: updated.dualControl ?? [] } } });
     return updated;
   }
 
