@@ -7,6 +7,7 @@ import { createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes } f
 import { existsSync, writeFileSync, readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { decisionPublicKey, newDecisionSeed } from './lib/webhook-decision-key.mjs';
 
 if (process.env.WEBHOOK_SIGNING_SECRET && process.env.VAULT_ENCRYPTION_KEY) {
   console.log('[setup] secrets provided via environment; skipping .env generation');
@@ -108,6 +109,24 @@ if (!existsSync(webhookEnv)) {
     ].join('\n'),
   );
   console.log('[setup] created webhook/.env');
+}
+
+// Hardening H2: the control plane signs a decision for every request to the webhook
+// (WEBHOOK_DECISION_KEY); the webhook pins the public key and refuses requests without one.
+if (existsSync(serverEnv) && !readVar(serverEnv, 'WEBHOOK_DECISION_KEY')) {
+  writeFileSync(serverEnv, readFileSync(serverEnv, 'utf8').trimEnd() + `
+# Seed of the key that signs a decision for every webhook request (keep apart from other secrets).
+WEBHOOK_DECISION_KEY=${newDecisionSeed()}
+`);
+  console.log('[setup] added WEBHOOK_DECISION_KEY to server/.env');
+}
+const decisionSeed = readVar(serverEnv, 'WEBHOOK_DECISION_KEY');
+if (decisionSeed && existsSync(webhookEnv) && !readVar(webhookEnv, 'CONTROL_PLANE_DECISION_KEYS')) {
+  writeFileSync(webhookEnv, readFileSync(webhookEnv, 'utf8').trimEnd() + `
+# Public key of the control plane's decision signer: requests without a valid decision are refused.
+CONTROL_PLANE_DECISION_KEYS=${decisionPublicKey(decisionSeed)}
+`);
+  console.log('[setup] added CONTROL_PLANE_DECISION_KEYS to webhook/.env');
 }
 
 // Upgrade: webhook/.env files created before the PostgreSQL credential store lack WEBHOOK_DATABASE_URL.

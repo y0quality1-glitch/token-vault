@@ -71,6 +71,8 @@ services:
       WEBHOOK_PREVIOUS_SIGNING_SECRETS: ${WEBHOOK_PREVIOUS_SIGNING_SECRETS:-}
       VAULT_ENCRYPTION_KEY: ${VAULT_ENCRYPTION_KEY}
       VAULT_PREVIOUS_ENCRYPTION_KEYS: ${VAULT_PREVIOUS_ENCRYPTION_KEYS:-}
+      # Public key of the control plane's decision signer: requests without a valid decision are refused
+      CONTROL_PLANE_DECISION_KEYS: ${CONTROL_PLANE_DECISION_KEYS:-}
       # env (default) or a KMS: aws-kms (KMS_KEY_ID, AWS_REGION) or vault-transit (see vault-transit.yml)
       VAULT_KEY_PROVIDER: ${VAULT_KEY_PROVIDER:-env}
       KMS_KEY_ID: ${KMS_KEY_ID:-}
@@ -98,6 +100,7 @@ services:
       WEBHOOK_PREVIOUS_SIGNING_SECRETS: ${WEBHOOK_PREVIOUS_SIGNING_SECRETS:-}
       AUDIT_SIGNING_KEY: ${AUDIT_SIGNING_KEY}
       SESSION_JWT_SECRET: ${SESSION_JWT_SECRET}
+      WEBHOOK_DECISION_KEY: ${WEBHOOK_DECISION_KEY:-}
       DEFAULT_WEBHOOK_URL: http://webhook:4100
       CMS_CATALOG_URL: http://cms-api:4200/catalog/v1
       CMS_PUBLIC_KEY: ${CMS_PUBLIC_KEY}

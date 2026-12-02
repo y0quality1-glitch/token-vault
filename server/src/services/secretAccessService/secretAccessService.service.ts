@@ -464,11 +464,13 @@ export default class SecretAccessService {
     if (!webhook) throw new SecretAccessError(409, 'WEBHOOK_NOT_FOUND', 'The webhook holding this secret no longer exists');
     let res;
     try {
-      res = await callWebhook<{ payload: SecretPayload }>(webhook, 'POST', '/internal/v1/secrets/read', { org_id: agent.organizationId, secret_id: s.id, value_ref: v.valueRef, fields });
+      res = await callWebhook<{ payload: SecretPayload }>(webhook, 'POST', '/internal/v1/secrets/read', { org_id: agent.organizationId, secret_id: s.id, value_ref: v.valueRef, fields }, { decision: { act: { type: 'AGENT', id: agent.id, name: agent.name }, purpose: 'retrieve', requestId } });
     } catch (e) {
       if (e instanceof WebhookUnavailableError) throw new SecretAccessError(503, 'WEBHOOK_UNAVAILABLE', `${e.message}. Nothing was retrieved.`);
       throw e;
     }
+    // The customer's webhook refused it with its own rule (hardening H2): a refusal, audited like the others.
+    if (res.status === 403 && (res.body as { error?: { code?: string } })?.error?.code === 'DENIED_BY_CUSTOMER') await deny(403, 'DENIED_BY_CUSTOMER', (res.body as unknown as { error: { message?: string } }).error.message ?? "Refused by your organization's webhook");
     if (res.status !== 200) throw new SecretAccessError(res.status === 503 ? 503 : 502, (res.body as { error?: { code?: string } })?.error?.code ?? 'WEBHOOK_REJECTED', 'The customer webhook could not return the value');
 
     const t = now();
@@ -607,7 +609,7 @@ export default class SecretAccessService {
     if (!webhook) throw new SecretAccessError(409, 'WEBHOOK_NOT_FOUND', 'The webhook holding this key no longer exists');
     let res;
     try {
-      res = await callWebhook<Omit<AgentKeyOperationResult, 'secret_id' | 'name' | 'operation' | 'version' | 'grant_id' | 'request_id'> & { error?: { code?: string; message?: string } }>(webhook, 'POST', '/internal/v1/secrets/key', { org_id: agent.organizationId, secret_id: s.id, value_ref: v.valueRef, ...call });
+      res = await callWebhook<Omit<AgentKeyOperationResult, 'secret_id' | 'name' | 'operation' | 'version' | 'grant_id' | 'request_id'> & { error?: { code?: string; message?: string } }>(webhook, 'POST', '/internal/v1/secrets/key', { org_id: agent.organizationId, secret_id: s.id, value_ref: v.valueRef, ...call }, { decision: { act: { type: 'AGENT', id: agent.id, name: agent.name }, purpose: `key:${op}`, requestId } });
     } catch (e) {
       if (e instanceof WebhookUnavailableError) throw new SecretAccessError(503, 'WEBHOOK_UNAVAILABLE', `${e.message}. Nothing was done.`);
       throw e;
@@ -615,6 +617,7 @@ export default class SecretAccessService {
     if (res.status !== 200) {
       const err = res.body?.error ?? {};
       const code = err.code ?? 'WEBHOOK_REJECTED';
+      if (res.status === 403 && code === 'DENIED_BY_CUSTOMER') await deny(403, code, err.message ?? "Refused by your organization's webhook");
       if (code === 'DECRYPTION_FAILED') await recordEvent({ orgId: agent.organizationId, actor, eventType: 'secret.key_operation_failed', target: { type: 'secret', id: s.id, name: s.name }, severity: 'warning', outcome: 'FAILURE', metadata: { operation: op, version: v.version, reasonCode: code, grantId: grant.id, requestId } });
       throw new SecretAccessError(res.status === 503 ? 503 : res.status === 400 ? 400 : res.status === 409 ? 409 : 502, code, err.message ?? `The customer webhook could not ${op}`);
     }

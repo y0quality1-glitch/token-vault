@@ -3,6 +3,8 @@ import { config } from './config';
 import { describeError } from './db/client';
 import { PgNonceStore } from './security/nonce-store';
 import { hmacHex, signResponse, verifySignedRequest } from './security/signature';
+import { verifyDecision, type Decision } from './security/decision';
+import { SENSITIVE_PATHS, denyingRule, listRules, logDecision } from './store/customer-controls';
 import * as store from './store/credential-store';
 import { createHash } from 'node:crypto';
 import { applyResponseFilter, type HandedOffCredential, describeFilterReport, filterFingerprint, parseTraceparent, responseFilterProblem, type AuthMethodDefinition, type CredentialUseInfo, type ProviderDefinition, type ResponseFilter } from '@token-vault/shared';
@@ -26,6 +28,8 @@ interface SignedRequest extends Request {
   /** The signing secret this request was signed with (current or previous); the response uses it too. */
   tvSecret?: string;
   tvSecretIndex?: number;
+  /** The control plane's signed decision for this request (when decision keys are configured). */
+  tvDecision?: Decision;
   json?: any;
 }
 
@@ -63,6 +67,33 @@ async function requireSignature(req: SignedRequest, res: Response, next: NextFun
   } catch {
     res.status(400).json({ error: { code: 'BAD_JSON', message: 'Body is not valid JSON' } });
     return;
+  }
+  const path = req.originalUrl.split('?')[0]!;
+  const sensitive = SENSITIVE_PATHS.has(path);
+  const body = req.json && typeof req.json === 'object' ? req.json : {};
+
+  // Hardening H2: the request must come with a decision the control plane signed for exactly this request.
+  if (config.decisionKeys.length) {
+    const d = verifyDecision(req.headers['x-tv-decision'] as string | undefined, { method: req.method, path: req.originalUrl, body: raw, nonce: result.nonce }, config.decisionKeys);
+    if (!d.ok) {
+      console.warn(`[vault] rejected ${req.method} ${path}: ${d.reason}`);
+      if (sensitive) await logDecision({ method: req.method, path, decision: null, body, outcome: 'refused', reason: d.reason });
+      res.status(401).json({ error: { code: 'DECISION_INVALID', message: `No valid control-plane decision for this request (${d.reason})` } });
+      return;
+    }
+    req.tvDecision = d.decision;
+  }
+
+  // The customer's own deny rules, which the control plane cannot override; and the customer's own access log.
+  if (sensitive) {
+    const rule = await denyingRule(req.tvDecision ?? null, body);
+    if (rule) {
+      const why = `Refused by this organization's webhook (rule ${rule.id}: ${rule.kind === 'all' ? 'all access frozen' : `${rule.kind} ${rule.value}`}${rule.reason ? `, ${rule.reason}` : ''})`;
+      await logDecision({ method: req.method, path, decision: req.tvDecision ?? null, body, outcome: 'denied', reason: why });
+      signedJson(req, res, 403, { error: { code: 'DENIED_BY_CUSTOMER', message: why } });
+      return;
+    }
+    await logDecision({ method: req.method, path, decision: req.tvDecision ?? null, body, outcome: 'allowed' });
   }
   next();
 }
@@ -342,6 +373,9 @@ export function buildRouter() {
       status: 'ok',
       instance_id: config.instanceId,
       version: config.version,
+      // Hardening H2: whether this webhook requires control-plane decisions, and how many deny rules it has.
+      decisions: { enforced: config.decisionKeys.length > 0, keys: config.decisionKeys.length },
+      deny_rules: (await listRules()).length,
       github_mode: config.githubMode,
       provider_modes: config.providerModes,
       uptime_s: Math.round((Date.now() - startedAt) / 1000),

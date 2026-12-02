@@ -37,6 +37,14 @@ function transportNote(peer: { subject: string; issuer: string; validTo: string 
 }
 
 /** Signing-secret rotation status: tells the admin which step of a rotation is next. */
+/** Hardening H2: whether the webhook requires control-plane decisions, and its own deny rules. */
+function decisionsNote(d: { enforced?: unknown; keys?: unknown } | undefined, denyRules: unknown): string {
+  if (!d) return '';
+  const rules = Number(denyRules) || 0;
+  const ruleNote = rules ? `; ${rules} customer deny rule${rules > 1 ? 's' : ''} active` : '';
+  return d.enforced ? `. Control-plane decisions required${ruleNote}` : `. Control-plane decisions NOT required: pin this control plane's key on the webhook (CONTROL_PLANE_DECISION_KEYS)${ruleNote}`;
+}
+
 function signingNote(s: { request_signed_with?: unknown; previous_secrets?: unknown } | undefined): string {
   if (!s) return '';
   if (s.request_signed_with === 'previous') return ". Signing-secret rotation in progress: the webhook has the new secret, Token Vault still signs with the old one (switch Token Vault next)";
@@ -74,7 +82,7 @@ export async function checkHealth(webhook: WebhookRecord): Promise<HealthOutcome
     if (webhook.instanceId && webhook.instanceId !== instance_id) {
       return { ok: false, latencyMs: res.latencyMs, detail: `Webhook identity changed (expected ${webhook.instanceId}, got ${instance_id}).` };
     }
-    return { ok: true, latencyMs: res.latencyMs, detail: `Signed health challenge verified${transportNote(res.tls, res.body?.tls)}${signingNote(res.body?.signing)}${encryptionNote(res.body?.encryption)}`, instanceId: instance_id, version, githubMode: github_mode };
+    return { ok: true, latencyMs: res.latencyMs, detail: `Signed health challenge verified${transportNote(res.tls, res.body?.tls)}${signingNote(res.body?.signing)}${encryptionNote(res.body?.encryption)}${decisionsNote(res.body?.decisions, res.body?.deny_rules)}`, instanceId: instance_id, version, githubMode: github_mode };
   } catch (e) {
     const err = e as Error;
     const hint = err instanceof WebhookUnavailableError && err.reason === 'UNREACHABLE' ? ' Is the webhook runtime running (npm run dev -w webhook)?' : '';

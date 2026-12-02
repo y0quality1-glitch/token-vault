@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Activity, FlaskConical, HeartPulse, RefreshCw, Webhook as WebhookIcon } from 'lucide-react';
 import { PERMISSIONS, type Webhook } from '@token-vault/shared';
-import { usePost } from '@/hooks/useApi';
+import { useApi, usePost } from '@/hooks/useApi';
 import { useAuth } from '@/context/AuthContext';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
@@ -20,6 +20,8 @@ export function WebhookHealthPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const { data, error, loading, reload } = usePost<{ items: Webhook[] }>('/webhook/getall');
+  // Hardening H2: the key webhooks pin to require this control plane's signed decisions.
+  const decisionKey = useApi<{ publicKey: string; env: string }>('/webhook/decisionKey');
   const [busy, setBusy] = useState<string | null>(null);
   const manage = can(PERMISSIONS.WEBHOOK_MANAGE);
 
@@ -125,7 +127,8 @@ export function WebhookHealthPage() {
                         items={[
                           { label: 'Instance ID', value: w.instanceId ?? 'Not verified', mono: true },
                           { label: 'Software version', value: w.softwareVersion ?? '—' },
-                          { label: 'Authentication', value: 'HMAC-SHA256 signed requests + signed responses' },
+                          { label: 'Authentication', value: 'HMAC-SHA256 signed requests + signed responses, and a decision signed by this control plane for each request (Ed25519)' },
+                          { label: 'Decision key to pin on the webhook', value: decisionKey.data ? decisionKey.data.env : '…', mono: true },
                           { label: 'Last error', value: w.lastError ?? 'None' },
                         ]}
                       />

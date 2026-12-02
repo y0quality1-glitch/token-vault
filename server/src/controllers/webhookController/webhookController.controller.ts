@@ -1,3 +1,4 @@
+import { webhookDecisionPublicKey } from '../../lib/webhook-decision';
 import type { NextFunction, Request, Response } from 'express';
 import { PERMISSIONS } from '@token-vault/shared';
 import { APP_ROUTES } from '../../core/AppRoutes';
@@ -31,6 +32,11 @@ export class WebhookController extends BaseController {
 
   protected _initialiseRoutes(): void {
     this.route('post', '/getall', [], (req) => this.service.list(orgCtx(req).org.id, req.body ?? {}));
+    // Hardening H2: the public key each customer webhook pins (CONTROL_PLANE_DECISION_KEYS).
+    this.route('get', '/decisionKey', [], () => {
+      const k = webhookDecisionPublicKey();
+      return { publicKey: k.publicKey, kid: k.kid, env: `CONTROL_PLANE_DECISION_KEYS=${k.publicKey}`, derivedFromAuditKey: k.derivedFromAuditKey };
+    });
     this.route('get', '/getbyid/:id', [], (req) => this.service.getById(orgCtx(req).org.id, String(req.params.id)));
     this.route('post', '/save', [requirePermission(PERMISSIONS.WEBHOOK_MANAGE), validateSave], async (req) => {
       const body = req.body as CreateWebhookDto | UpdateWebhookDto;

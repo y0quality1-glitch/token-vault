@@ -6,6 +6,7 @@ import type { BaseController } from './controllers/baseController';
 import { slackInteractionsRouter } from './controllers/slackInteractions.router';
 import { errorMiddleware, notFoundMiddleware } from './core/ApiError';
 import { decisionJwks } from './lib/decision-token';
+import { webhookDecisionPublicKey } from './lib/webhook-decision';
 import { requestLogger } from './middlewares/http.middleware';
 import { registerSlackApprovals } from './services/slackService/slackService.service';
 import { setupSwagger } from './swagger';
@@ -47,6 +48,11 @@ export class App {
     app.get('/healthz', (_req, res) => void res.json({ status: 'ok', service: 'token-vault-control-plane' }));
     // Public keys for decision tokens (integrations in decision-only or short-lived credential mode).
     app.get('/.well-known/jwks.json', (_req, res) => void res.set('cache-control', 'public, max-age=300').json(decisionJwks()));
+    // The key customer webhooks pin to check that each request comes with a decision from this control plane (CONTROL_PLANE_DECISION_KEYS).
+    app.get('/.well-known/token-vault-webhook-key', (_req, res) => {
+      const k = webhookDecisionPublicKey();
+      res.set('cache-control', 'public, max-age=300').json({ publicKey: k.publicKey, kid: k.kid, env: `CONTROL_PLANE_DECISION_KEYS=${k.publicKey}` });
+    });
     app.use(PATH, ...this.admin.map((c) => c.init().router));
     app.use(AGENT_PATH, ...this.agent.map((c) => c.init().router));
     setupSwagger(app, () => this.routes);

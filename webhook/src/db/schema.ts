@@ -99,3 +99,44 @@ export const secretValues = pgTable(
   },
   (t) => [index('secret_values_org_secret_idx').on(t.orgId, t.secretId), uniqueIndex('secret_values_org_secret_version').on(t.orgId, t.secretId, t.version)],
 );
+
+/**
+ * Customer controls (hardening H2): rules the customer sets on its own webhook, which the control
+ * plane cannot override. A matching rule refuses the request (DENIED_BY_CUSTOMER). Kinds:
+ * `agent` (an agent id), `secret` (a secret id), `organization` (an org id), `all` (freeze: refuse
+ * every request that releases or uses a value). Managed with `npm run webhook:controls`.
+ */
+export const customerDenyRules = pgTable('customer_deny_rules', {
+  id: text('id').primaryKey(),
+  kind: text('kind').notNull(),
+  value: text('value').notNull(),
+  reason: text('reason').notNull().default(''),
+  createdBy: text('created_by').notNull(),
+  createdAt: ts('created_at').notNull(),
+});
+
+/**
+ * The webhook's own access log: every request that releases or uses a value (secret reads, key
+ * operations, leases, brokered calls, issued credentials, certificate issuing), with the decision the
+ * control plane signed (who, why, request id) and the outcome. Kept by the customer, independent of
+ * the control plane's audit log; never contains values.
+ */
+export const decisionLog = pgTable(
+  'decision_log',
+  {
+    id: text('id').primaryKey(),
+    at: ts('at').notNull(),
+    method: text('method').notNull(),
+    path: text('path').notNull(),
+    orgId: text('org_id'),
+    actorType: text('actor_type'),
+    actorId: text('actor_id'),
+    actorName: text('actor_name'),
+    purpose: text('purpose'),
+    requestId: text('request_id'),
+    secretId: text('secret_id'),
+    outcome: text('outcome').notNull(),
+    reason: text('reason'),
+  },
+  (t) => [index('decision_log_at_idx').on(t.at), index('decision_log_actor_idx').on(t.actorId)],
+);
