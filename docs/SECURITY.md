@@ -1,0 +1,176 @@
+# Security: threat model and hardening plan
+
+Status: assessment of the code on `main` (Secret Management phases 1–8), and a proposed hardening phase. Nothing in the plan is built yet.
+
+## Summary
+
+Token Vault's design keeps the most sensitive things out of reach:
+- **Secret values** are stored only in the customer webhook, encrypted, optionally under a KMS.
+- **The control plane** holds metadata, hashes and decisions, never values.
+- **Applications** get nothing without a grant, and can often use a credential without ever holding it (key operations, integrations, dynamic logins).
+- **The audit log** is append-only and tamper-evident.
+
+The current build is not hardened for production. The main gaps:
+1. Console sign-in has no MFA or SSO.
+2. The webhook trusts any request the control plane signs, so the control plane is a single point of trust.
+3. Rate limits live in each process's memory.
+4. There is no row-level isolation in the database.
+5. No external security testing has been done.
+
+The README describes its security model as a proof of concept, and this assessment agrees. The hardening phase below closes these gaps in five steps, in order of risk.
+
+## What is protected
+
+| Asset | Where it lives | Worst case if exposed |
+|---|---|---|
+| Secret values, integration credentials | Customer webhook database (AES-256-GCM, per-record data keys under KMS when configured) | Direct access to customers' systems |
+| Webhook encryption key / KMS access | Webhook environment, or KMS (AWS KMS, Vault Transit) | Decrypts every stored value |
+| `WEBHOOK_SIGNING_SECRET` | Control plane and webhook environments | Lets the holder ask the webhook for any value |
+| Agent API keys | The applications; only scrypt hashes in the control plane | Whatever that agent's grants allow |
+| Console accounts and sessions | Users; sessions stored as SHA-256 hashes | Whatever that user's role allows |
+| `AUDIT_SIGNING_KEY`, decision-signing key | Control plane environment | Forged audit records or decisions |
+| CMS signing key | CMS environment; consumers pin the public key | Malicious provider or secret-type definitions |
+| Grants, policies, metadata | Control plane database | Learn what exists; change who may access it |
+
+## Trust boundaries
+
+```
+ People (browser)            Applications / CI / pods
+      │ httpOnly cookie            │ tvak_ key, tvws_ session, or OIDC token
+      ▼                            ▼
+┌────────────────────────────────────────────┐        ┌──────────────────────────┐
+│ Control plane (vendor side)                │ HMAC + │ Customer webhook         │
+│ • authenticates people and agents          │ opt.   │ (customer side)          │
+│ • decides: grants, policies, approvals     │ mTLS   │ • stores and decrypts    │
+│ • audit (hash-chained, signed)             ├───────►│   values                 │
+│ • metadata DB (no values)                  │◄───────┤ • calls providers        │
+└────────────────────────────────────────────┘ signed │ • key ops, leases        │
+       ▲ signed catalog                        replies│ • customer DB + KMS      │
+┌──────┴─────────┐                                    └──────────────────────────┘
+│ CMS (Ed25519)  │──── signed catalog ──────────────────────────────▲
+└────────────────┘
+```
+
+The most important boundary is the one between the control plane and the webhook. The webhook holds the values and the control plane holds the decisions. Today, the webhook trusts any request signed with the shared secret.
+
+## Threats by component
+
+### Compromise of each component
+
+| Component compromised | Attacker gains | Limits today | Residual risk |
+|---|---|---|---|
+| **Control plane database** (dump or SQL access) | Metadata, grants, policies, audit; hashed agent keys and sessions | No values; scrypt and SHA-256 hashes; audit tampering is detectable (hash chain + HMAC) | Medium: metadata exposure; a writer could add grants (visible in audit) |
+| **Control plane server** (code execution) | The signing secret, so it can request any value from the webhook | Audit (unless also tampered), mTLS and network rules restrict *who* can call, not *what* | **High: single point of trust** (gap G2) |
+| **Webhook database** | Ciphertext | Values unreadable without the key; with KMS the key never leaves the KMS | Low |
+| **Webhook server** | Values as they are decrypted; KMS use | KMS logs every unwrap; KMS access can be revoked | High, but this is the customer's own boundary |
+| **CMS** | Publish malicious provider definitions or secret types | Review workflow, separation of duties, Ed25519 signatures, new API hosts need explicit confirmation | Medium: a malicious but reviewed definition could send requests to an attacker's host |
+| **Network between control plane and webhook** | Observe or replay traffic | TLS, HMAC over method, path, body, timestamp and nonce; replay cache; optional mTLS | Low |
+
+### Attacks by actor
+
+| Actor | Attack | Controls today | Gap |
+|---|---|---|---|
+| **Outside attacker, console** | Password guessing, credential stuffing | 5 failures → 1-minute pause per email (in memory) | No MFA or SSO; throttle is per process; no password policy (G1, G4) |
+| | Session theft (XSS, CSRF) | httpOnly + SameSite=Strict cookie, helmet headers, no CORS, React escaping | Session lasts 8 hours with no idle timeout; no re-authentication before reveals (G1) |
+| **Outside attacker, agent API** | Brute-forcing keys | 192-bit random secrets, scrypt verification | No global rate limit on failed agent authentication (G4) |
+| | Workload token forgery | Asymmetric signatures only, issuer, audience, expiry and lifetime checks, binding match, rate limit per address | JWKS from allow-listed hosts only; private addresses refused |
+| **Stolen agent key** | Reads what the agent may | Grants (fields, versions, source IPs), secret policies, approvals, emergency stop, audit | No alerting on unusual use (G7) |
+| **Malicious member (insider)** | Owner or Vault Admin reveals values | Role checks; every reveal audited with the reason | One person can reveal any value alone (G6) |
+| | Collusion: a Developer creates an agent and a Security Admin grants it secrets | Separate roles; grants audited | No second-person rule on grants to production secrets (G6) |
+| | Approving their own agent's requests | Blocked: the agent's owner can't approve | — |
+| | Exporting everything | Export needs another member's approval, a passphrase, and rate limits | — |
+| | Tampering with the audit trail | Append-only triggers; hash chain + HMAC; Verify integrity | Removing the newest records is detectable only against an external copy of the chain head (G5) |
+| **Compromised CI pipeline** | Uses the pipeline's access | Workload identity narrowed by repository, branch and environment; short sessions | Depends on narrow bindings (see CI_CD.md) |
+| **Cross-tenant** | Another organization's data | Every query filters by organization; the webhook checks `org_id` per record | No database-level enforcement such as row-level security (G3) |
+| **Supply chain** | Malicious npm dependency | Lock file; few runtime dependencies in the webhook | No dependency, code or container scanning in CI (G8) |
+| **Denial of service** | Flooding sign-in or agent endpoints | Per-grant rate limits for integrations | No global or per-address limits on most endpoints (G4) |
+
+## Controls in place
+
+| Area | Control | Where |
+|---|---|---|
+| Encryption at rest | AES-256-GCM, record id bound as AAD, envelope encryption with AWS KMS or Vault Transit, key rotation with re-encryption | `webhook/src/security` (`encryption.ts`, `key-provider.ts`, `keyring.ts`), README "Rotating keys" |
+| Transport | TLS; HMAC-signed requests and responses; nonce replay cache; optional mutual TLS | README "Security model", DEPLOYMENT.md |
+| Agent authentication | scrypt-hashed keys shown once; rotation with grace period; workload identity (OIDC, short sessions) | `brokerService`, `workloadIdentityService` |
+| Authorization | Default deny; grants with fields, versions, source IPs and validity; secret and integration policies; approvals with separation of duties; emergency stop | `secretAccessService`, `policyEngine` |
+| Using without holding | Key operations, integrations (webhook injects the credential), dynamic leases, GitHub App tokens narrowed per request | SECRET_MANAGEMENT.md, GITHUB_APP.md |
+| Console | httpOnly SameSite=Strict cookie; sessions hashed server-side; helmet; no CORS; failed-login pause | `auth.middleware.ts`, `authService` |
+| Roles | Five roles; only Owner and Vault Admin can reveal values | `shared/src/rbac.ts` |
+| Audit | Append-only triggers; per-organization hash chain signed with a key outside the database; integrity verification; values never logged; logs scanned for secrets in e2e | README "Audit tamper evidence" |
+| Outbound | Webhook allow-list for provider hosts; JWKS host allow-list; private addresses refused | `PROVIDER_ALLOWED_HOSTS`, `WORKLOAD_JWKS_ALLOWED_HOSTS` |
+| Catalog integrity | Ed25519-signed definitions with pinned keys and a replay high-water mark | CMS.md |
+
+## Gaps
+
+| # | Gap | Impact | Likelihood | Priority |
+|---|---|---|---|---|
+| G1 | No MFA or SSO; 8-hour sessions with no idle timeout; no re-authentication before reveals | High | High | **1** |
+| G2 | The webhook trusts every request signed with the shared secret: a compromised control plane can read every value | High | Low–medium | **1** |
+| G4 | Rate limits are in memory, per process; most endpoints have none; no password policy | Medium | High | **2** |
+| G6 | One Owner or Vault Admin can reveal any value or grant access alone | High | Low | **2** |
+| G3 | Organization isolation only in application code | High | Low | **3** |
+| G5 | Audit chain head not anchored outside the database | Medium | Low | **3** |
+| G7 | No alerts on unusual access (bursts, new source addresses, off-hours) | Medium | Medium | **3** |
+| G8 | No dependency, code, secret or container scanning; no external penetration test | Unknown | — | **1** (before production) |
+
+## Hardening plan
+
+Five steps. Each ends like the earlier phases: tests at every level, documentation, a PR.
+
+### H1. People: MFA, SSO and sessions (G1, G4)
+
+- **MFA:** WebAuthn passkeys and TOTP for console users. An organization can require MFA for all members, or for Owner, Vault Admin and Security Admin only. Recovery codes, stored hashed.
+- **SSO:** OIDC sign-in (Okta, Microsoft Entra, Google), with role mapping from groups and optional SSO-only organizations. SAML later, if asked.
+- **Sessions:** a 30-minute idle timeout (configurable), plus an absolute lifetime. List and end sessions per user. Sign-in from a new device is audited.
+- **Step-up:** revealing a value, exporting, creating a grant on a production secret and changing a workload identity all require a fresh MFA check (within 5 minutes).
+- **Passwords:** minimum length and a check against common passwords. Lockout counters move to the database, so they are shared between servers and survive restarts.
+- **Done when:** an Owner without MFA can't reveal a value when the organization requires MFA; e2e covers passkey and TOTP sign-in, and step-up before a reveal.
+
+### H2. Make the webhook check decisions itself (G2)
+
+- **Signed decisions:** every value-releasing request the control plane sends gets a **signed decision**, an Ed25519 token from the existing decision-signing key. It names the organization, agent or user, secret, version, fields or operation, grant, request id and an expiry under 60 seconds.
+- **Verification:** the webhook verifies the signature with a **pinned public key** that it holds itself, checks that the request matches the decision exactly, and refuses reuse. The HMAC secret alone is then not enough to read a value: an attacker also needs the decision key. That key can live in a separate signer process or a KMS, apart from the API server.
+- **Customer kill switch:** a webhook-side deny list lets the customer block an agent or a secret from their side, even against the control plane.
+- **Done when:** a request signed with the HMAC secret but without a valid decision gets `DECISION_REQUIRED`; tests replay, alter and expire decisions.
+
+### H3. Dual control and limits (G4, G6)
+
+- **Second approver:** an organization setting requires a second person for revealing production values, granting production secrets, creating workload identities and disabling policies. Uses the existing approval flow.
+- **Shared rate limits:** database-backed limits on sign-in, agent authentication failures per key id and per address, workload login, and admin APIs. `429` responses with `Retry-After`.
+- **Done when:** a lone Owner's reveal waits for a second member when the setting is on; rate limits hold across two server instances in a test.
+
+### H4. Data isolation, audit anchoring and detection (G3, G5, G7)
+
+- **Row-level security:** PostgreSQL RLS on every table with an organization column; the API sets the organization per transaction. A separate database role for migrations, and no TRUNCATE for the app role.
+- **Audit anchoring:** the audit chain head is signed and published periodically (to object storage with object lock, or a notification channel), and verification compares against it.
+- **Alerts:** rules on the audit stream:
+  - an agent reading many secrets in a short time;
+  - a first-time source address;
+  - reads outside usual hours;
+  - repeated refusals;
+  - emergency-stop candidates.
+
+  Alerts go through the existing notification channels (email, Slack, signed webhook), and audit events can be exported to a SIEM.
+- **Done when:** a query that forgets the organization filter returns nothing under RLS (test); deleting the newest audit records is detected against the anchor; an alert fires in e2e.
+
+### H5. Verification before production (G8)
+
+- **In CI:** dependency audit (npm and pip), CodeQL, secret scanning, container image scanning, and SBOM generation for the images.
+- **External penetration test** of the console, agent API and webhook, against a deployment with mTLS and KMS. Findings fixed and retested.
+- **Threat model review** with the penetration testers; this document updated with the results.
+- **Done when:** CI blocks on high-severity findings, and the penetration test report has no open high or critical findings.
+
+### Later, if customers need it
+
+- HSM support through PKCS#11 for the webhook key, and FIPS-validated crypto builds.
+- Customer-managed keys per organization in a multi-tenant control plane.
+- Signed and reproducible builds.
+
+## Operating securely today (before hardening)
+
+- **mTLS** between the control plane and webhooks, and a **KMS** (AWS KMS or Vault Transit) for the webhook key; see DEPLOYMENT.md.
+- **Few privileged members:** give Owner and Vault Admin to as few people as possible; use Security Admin for approvals and Auditor for reviews.
+- **Workload identity over API keys:** prefer it for applications and CI. Keep grants narrow (fields, source addresses, expiry) and use approval for production secrets.
+- **Rotate the long-lived keys** on a schedule: `WEBHOOK_SIGNING_SECRET`, `AUDIT_SIGNING_KEY` and the encryption keys, using the documented rotation procedures.
+- **Run Verify integrity regularly,** and keep an external copy of the chain head.
+- **Network:** keep the webhook's `/internal` routes reachable only from the control plane.

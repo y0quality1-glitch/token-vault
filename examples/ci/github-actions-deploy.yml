@@ -1,0 +1,71 @@
+# .github/workflows/deploy.yml: a deploy job that gets its secrets from Token Vault with GitHub's OIDC token.
+# No Token Vault key, password or provider token is stored in GitHub. See docs/CI_CD.md.
+#
+# In Token Vault (Settings → Workload identity → Add):
+#   Platform  GitHub Actions
+#   Issuer    https://token.actions.githubusercontent.com
+#   Audience  token-vault
+#   Keys      https://token.actions.githubusercontent.com/.well-known/jwks
+#   Binding   agent "orders-deploy" ← subject repo:acme/orders:environment:production
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production # the token's subject becomes repo:<owner>/<repo>:environment:production
+    permissions:
+      id-token: write # lets the job ask GitHub for an OIDC token
+      contents: read
+    env:
+      TOKEN_VAULT_URL: https://tokenvault.example.com
+      TOKEN_VAULT_WORKLOAD_TOKEN_FILE: ${{ runner.temp }}/tv-token
+      SECRETS_DIR: ${{ runner.temp }}/secrets
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # The Token Vault Python SDK (standard library only). Vendor sdk-python/ into the repository,
+      # or install it from your package index.
+      - name: Install the Token Vault SDK
+        run: pip install ./tools/token-vault-sdk
+
+      - name: Get the job's OIDC token for Token Vault
+        run: |
+          curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=token-vault" | python -c "import sys, json; print(json.load(sys.stdin)['value'])" > "$TOKEN_VAULT_WORKLOAD_TOKEN_FILE"
+
+      - name: Fetch secrets as files
+        run: |
+          python -m token_vault --dir "$SECRETS_DIR" --environment production \
+            --reason "deploy ${{ github.sha }} (run ${{ github.run_id }})" \
+            DATABASE_URL=orders-db#connectionString \
+            STRIPE_KEY=stripe#apiKey
+          # Keep the values out of the job log, line by line.
+          for f in "$SECRETS_DIR"/*; do while IFS= read -r line; do [ -n "$line" ] && echo "::add-mask::$line"; done < "$f"; done
+
+      - name: Deploy
+        run: ./deploy.sh --database-url-file "$SECRETS_DIR/DATABASE_URL" --stripe-key-file "$SECRETS_DIR/STRIPE_KEY"
+
+      # Optional: sign the artifact with a key the runner never sees, and post to Slack through an integration.
+      - name: Sign and announce
+        run: |
+          python - <<'EOF'
+          import hashlib
+          from token_vault import TokenVault
+          tv = TokenVault()  # signs in with TOKEN_VAULT_WORKLOAD_TOKEN_FILE
+          digest = hashlib.sha256(open("dist/orders.tar.gz", "rb").read()).hexdigest()
+          sig = tv.keys.sign("release-signing", digest, algorithm="ES256", reason="release")["signature"]
+          open("dist/orders.tar.gz.sig", "w").write(sig)
+          tv.execute("int_slack_ops", "slack.messages.post", resource={"channel": "C0DEPLOYS"}, input={"text": "orders deployed to production"})
+          EOF
+
+      - name: Clean up
+        if: always()
+        run: rm -rf "$SECRETS_DIR" "$TOKEN_VAULT_WORKLOAD_TOKEN_FILE"
