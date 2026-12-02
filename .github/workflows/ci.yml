@@ -191,7 +191,7 @@ jobs:
           cp examples/kubernetes/k8s/overlays/local/config.env.example examples/kubernetes/k8s/overlays/local/config.env
           cmp deploy/compose/initdb/10-token-vault.sh deploy/k8s/overlays/local/postgres/10-token-vault.sh
           curl -sSfL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
-          pip install --quiet pyyaml==6.0.2
+          pip install --quiet -r deploy/k8s/requirements.txt
           for c in aws-kms vault-transit mtls; do
             mkdir -p deploy/k8s/.ci-$c
             printf 'apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources: [../overlays/external-secrets]\ncomponents: [../components/%s]\n' $c > deploy/k8s/.ci-$c/kustomization.yaml

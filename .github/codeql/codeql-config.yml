@@ -1,0 +1,13 @@
+name: Token Vault CodeQL
+# security-extended: the default security queries plus lower-precision ones.
+queries:
+  - uses: security-extended
+# No rule is excluded. Reviewed findings are accepted per file in accepted-findings.txt.
+# Test code holds deliberate fake credentials and unsafe inputs; it never ships.
+paths-ignore:
+  - '**/test/**'
+  - '**/tests/**'
+  - '**/*.test.ts'
+  - e2e
+  - '**/node_modules'
+  - '**/dist'

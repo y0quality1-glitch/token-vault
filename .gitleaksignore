@@ -1,0 +1,25 @@
+# gitleaks: findings reviewed and accepted (test fixtures and false positives), one fingerprint per line.
+# A new finding fails CI. If it is a test value, mark the line with a gitleaks:allow comment or add its fingerprint here.
+153bc7554d3d95e896cd5132f072fd8281f94ccd:e2e/tests/08-no-code-provider.spec.ts:generic-api-key:12
+24c09db06940029e1e4a7090b0145b8a0450a44b:sdk/test/secrets.test.ts:generic-api-key:27
+24c09db06940029e1e4a7090b0145b8a0450a44b:sdk/test/secrets.test.ts:generic-api-key:8
+24c09db06940029e1e4a7090b0145b8a0450a44b:server/test/secret-access.test.ts:generic-api-key:130
+2bdfb522099fa14b3a8eb84c20a44e4a7c42b804:server/test/response-filter.test.ts:aws-access-token:10
+43c9d8877aa6c02e43eff0ce4026a6f82d1d70ad:webhook/test/store.test.ts:stripe-access-token:142
+43c9d8877aa6c02e43eff0ce4026a6f82d1d70ad:webhook/test/store.test.ts:stripe-access-token:145
+43c9d8877aa6c02e43eff0ce4026a6f82d1d70ad:webhook/test/store.test.ts:stripe-access-token:149
+43c9d8877aa6c02e43eff0ce4026a6f82d1d70ad:webhook/test/store.test.ts:stripe-access-token:156
+43c9d8877aa6c02e43eff0ce4026a6f82d1d70ad:webhook/test/store.test.ts:stripe-access-token:175
+43c9d8877aa6c02e43eff0ce4026a6f82d1d70ad:webhook/test/store.test.ts:stripe-access-token:176
+5ba8659b3139d400b4403424b4cd15c48b45d978:e2e/tests/14-mcp-catalog-tools.spec.ts:generic-api-key:16
+5ecbbf3c357f7f95f6f4272b15b20e9f29392249:sdk/test/secrets.test.ts:generic-api-key:77
+904553eff4d24979941673b71f04d27085d46cdb:e2e/tests/36-secret-policies-workload.spec.ts:generic-api-key:59
+980e9ab36d3de79bc41edeba3335172ef6ffc71b:webhook/test/providers.test.ts:generic-api-key:37
+9e6c2579a5cc35fbb9baf4f5ced4614088b5d108:deploy/compose/docker-compose.yml:generic-api-key:77
+9e6c2579a5cc35fbb9baf4f5ced4614088b5d108:deploy/compose/docker-compose.yml:generic-api-key:96
+b2486486ab6edba2fd34cea668c56e649d453160:server/test/slack-approvals.test.ts:generic-api-key:16
+b2a3e935cae7919681baac69a40800d56120c217:e2e/tests/15-credential-health.spec.ts:generic-api-key:14
+e9d3ba47332c973b8112262c832ce06a46a37cf2:webhook/test/decisions.test.ts:generic-api-key:125
+e9d3ba47332c973b8112262c832ce06a46a37cf2:webhook/test/decisions.test.ts:generic-api-key:128
+ebbb7a944624072220fabbe4fc0eb5555275ccf2:sdk/test/secrets.test.ts:generic-api-key:100
+ebbb7a944624072220fabbe4fc0eb5555275ccf2:sdk/test/secrets.test.ts:generic-api-key:90

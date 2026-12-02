@@ -36,6 +36,8 @@ test.describe.serial('edit and publish any application from the CMS', () => {
     await cms.getByLabel('Password').fill(DEMO_PASSWORD);
     await cms.getByRole('button', { name: 'Sign in' }).click();
     await cms.getByRole('row', { name: /Google Workspace/ }).click();
+    // Wait for the application page: until it renders, the list's rows (all "v1") are still there.
+    await expect(cms.getByRole('heading', { level: 1, name: /^Google Workspace/ })).toBeVisible();
     await cms.getByRole('row', { name: /v1/ }).click();
 
     // v1 is published and frozen: Edit starts v2 as a draft copied from it.

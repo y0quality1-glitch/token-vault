@@ -6,18 +6,13 @@
 // The file is git-ignored. Never commit it: it holds the vault encryption key, the signing
 // secrets and the database passwords. The script prints key ids, never secrets.
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
-import { existsSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decisionPublicKey, newDecisionSeed } from '../../scripts/lib/webhook-decision-key.mjs';
 
 const decisionSeed = newDecisionSeed();
 const out = resolve(dirname(fileURLToPath(import.meta.url)), '.env');
-if (existsSync(out) && !process.argv.includes('--force')) {
-  console.error(`[compose] ${out} already exists. Keep it: VAULT_ENCRYPTION_KEY decrypts the stored credentials.`);
-  console.error('[compose] To start over with empty volumes: docker compose down -v, then run again with --force.');
-  process.exit(1);
-}
 
 const secret = () => randomBytes(32).toString('base64url');
 const escape = (pem) => pem.trim().replace(/\n/g, '\\n');
@@ -70,6 +65,14 @@ const lines = [
   'CMS_ADMIN_DIRECT_PUBLISH=true',
   '',
 ];
-writeFileSync(out, lines.join('\n'), { mode: 0o600 });
+// Created only if absent (no check-then-write race), unless --force; readable by its owner only.
+try {
+  writeFileSync(out, lines.join('\n'), { mode: 0o600, flag: process.argv.includes('--force') ? 'w' : 'wx' });
+} catch (e) {
+  if (e.code !== 'EEXIST') throw e;
+  console.error(`[compose] ${out} already exists. Keep it: VAULT_ENCRYPTION_KEY decrypts the stored credentials.`);
+  console.error('[compose] To start over with empty volumes: docker compose down -v, then run again with --force.');
+  process.exit(1);
+}
 console.log(`[compose] wrote ${out} (mode 600). CMS signing key id ${cmsKeyId}.`);
 console.log('[compose] Next: docker compose -f deploy/compose/docker-compose.yml up -d --build');

@@ -104,7 +104,7 @@ export const secretTypeDefinitionSchema = z
         dynamic: z.boolean().default(false),
       })
       .strict()
-      .default({}),
+      .prefault({}),
     defaults: z
       .object({
         rotationIntervalDays: z.number().int().min(1).max(3650).optional(),
@@ -113,7 +113,7 @@ export const secretTypeDefinitionSchema = z
         expiryWarningDays: z.number().int().min(1).max(365).default(14),
       })
       .strict()
-      .default({}),
+      .prefault({}),
     /** Free-form tags shown in the type picker (e.g. "postgres", "aws"). */
     tags: z.array(z.string().min(1).max(30)).max(10).default([]),
   })

@@ -59,7 +59,7 @@ const bodySchema = z.object({
     .record(z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,39}$/), z.string().max(500))
     .refine((r) => Object.keys(r).length <= 10, 'too many resource fields')
     .default({}),
-  input: z.record(z.unknown()).default({}),
+  input: z.record(z.string(), z.unknown()).default({}),
   idempotency_key: z.string().min(1).max(128).optional(),
   approval_id: z.string().min(1).max(64).optional(),
   /** A signed user token (JWT): the agent acts on behalf of that user. */
