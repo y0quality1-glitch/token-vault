@@ -1,0 +1,33 @@
+# .gitlab-ci.yml (excerpt): a deploy job that gets its secrets from Token Vault with GitLab's ID token.
+# No Token Vault key or password is stored in GitLab CI/CD variables. See docs/CI_CD.md.
+#
+# In Token Vault (Settings → Workload identity → Add):
+#   Platform  Other OIDC issuer
+#   Issuer    https://gitlab.com            (self-managed: your GitLab URL)
+#   Audience  token-vault
+#   Keys      https://gitlab.com/oauth/discovery/keys
+#   Binding   agent "orders-deploy" ← subject project_path:acme/orders:ref_type:branch:ref:main
+#             (optional claim condition: environment=production)
+deploy:
+  stage: deploy
+  image: python:3.12-slim
+  environment: production
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+  id_tokens:
+    TOKEN_VAULT_ID_TOKEN:
+      aud: token-vault
+  variables:
+    TOKEN_VAULT_URL: https://tokenvault.example.com
+    TOKEN_VAULT_WORKLOAD_TOKEN_FILE: /tmp/tv-token
+    SECRETS_DIR: /tmp/secrets
+  script:
+    - pip install ./tools/token-vault-sdk # sdk-python/, vendored or from your package index
+    - printf '%s' "$TOKEN_VAULT_ID_TOKEN" > "$TOKEN_VAULT_WORKLOAD_TOKEN_FILE"
+    - >
+      python -m token_vault --dir "$SECRETS_DIR" --environment production
+      --reason "deploy $CI_COMMIT_SHORT_SHA (pipeline $CI_PIPELINE_ID)"
+      DATABASE_URL=orders-db#connectionString STRIPE_KEY=stripe#apiKey
+    - ./deploy.sh --database-url-file "$SECRETS_DIR/DATABASE_URL" --stripe-key-file "$SECRETS_DIR/STRIPE_KEY"
+  after_script:
+    - rm -rf /tmp/secrets /tmp/tv-token
