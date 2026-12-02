@@ -1,5 +1,5 @@
 import { BaseEntity, Column, Entity, PrimaryColumn } from 'typeorm';
-import type { Environment } from '@token-vault/shared';
+import type { Environment, MfaRequirement } from '@token-vault/shared';
 import { tsColumn } from './columns';
 
 /** Table `organizations` (see the baseline migration for constraints, indexes and triggers). */
@@ -35,4 +35,11 @@ export class OrganizationEntity extends BaseEntity {
 
   @Column({ name: 'emergency_stop_reason', type: 'text', nullable: true })
   emergencyStopReason!: string | null;
+
+  /** Hardening H1a: who must use a second factor (off, admins, all). */
+  @Column({ name: 'mfa_requirement', type: 'text', default: 'off' })
+  mfaRequirement!: MfaRequirement;
+
+  @Column({ name: 'session_idle_minutes', type: 'integer', default: 30 })
+  sessionIdleMinutes!: number;
 }

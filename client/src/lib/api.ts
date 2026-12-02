@@ -31,7 +31,16 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+/**
+ * Step-up (hardening H1a): a sensitive action answered MFA_STEP_UP_REQUIRED. The console's step-up
+ * dialog registers here; it asks for a code and resolves true once verified, and the request is retried once.
+ */
+let stepUpHandler: ((message: string) => Promise<boolean>) | null = null;
+export function setStepUpHandler(h: ((message: string) => Promise<boolean>) | null) {
+  stepUpHandler = h;
+}
+
+async function request<T>(method: string, path: string, body?: unknown, retried = false): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`/api/v1${path}`, {
@@ -56,6 +65,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     const status = res.ok ? 400 : res.status;
     if (envelope) {
       const details = envelope.details && typeof envelope.details === 'object' ? (envelope.details as ApiError['details']) : undefined;
+      if (envelope.code === 'MFA_STEP_UP_REQUIRED' && stepUpHandler && !retried && (await stepUpHandler(envelope.error ?? 'Confirm it is you'))) return request<T>(method, path, body, true);
+      if (envelope.code === 'MFA_ENROLLMENT_REQUIRED' || envelope.code === 'MFA_REQUIRED') window.dispatchEvent(new CustomEvent('tv:mfa-enrollment'));
       throw new ApiError(status, envelope.code ?? 'HTTP_' + status, envelope.error ?? (res.statusText || 'Request failed'), details);
     }
     // Non-envelope failure (e.g. a proxy error page or a legacy { error: { code, message, details } } body).

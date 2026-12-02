@@ -6,6 +6,9 @@ interface AuthValue {
   session: SessionInfo | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<SessionInfo>;
+  /** Second factor: completes a sign-in, or refreshes the session before a sensitive action. */
+  verifyMfa: (code: string) => Promise<SessionInfo>;
+  setSession: (s: SessionInfo) => void;
   logout: () => Promise<void>;
   selectOrganization: (organizationId: string) => Promise<SessionInfo>;
   refresh: () => Promise<void>;
@@ -32,8 +35,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void refresh().catch(() => setLoading(false));
     const onUnauthorized = () => setSession(null);
+    // The organization requires a second factor: reload the session so the guards send the user to enrollment.
+    const onEnrollment = () => void refresh().catch(() => undefined);
     window.addEventListener('tv:unauthorized', onUnauthorized);
-    return () => window.removeEventListener('tv:unauthorized', onUnauthorized);
+    window.addEventListener('tv:mfa-enrollment', onEnrollment);
+    return () => {
+      window.removeEventListener('tv:unauthorized', onUnauthorized);
+      window.removeEventListener('tv:mfa-enrollment', onEnrollment);
+    };
   }, [refresh]);
 
   const value = useMemo<AuthValue>(
@@ -46,6 +55,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setSession(s);
         return s;
       },
+      verifyMfa: async (code) => {
+        const s = await api.post<SessionInfo>('/auth/mfa/verify', { code });
+        setSession(s);
+        return s;
+      },
+      setSession,
       logout: async () => {
         await api.post('/auth/logout').catch(() => undefined);
         setSession(null);

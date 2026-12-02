@@ -241,7 +241,7 @@ In a real split, the customer issues the webhook's certificate from their own CA
 - **Providers:** start with `UPSTREAM_MODE=mock`. Switch applications to live one at a time with `PROVIDER_MODES=github=live,…`.
 - **Destructive operations** (delete a repository, write a file) are refused by the webhook unless you set `WEBHOOK_ALLOW_DESTRUCTIVE=true`. Even then it runs them only for requests a human approved in Token Vault.
 - **Not production-ready yet:**
-  - sign-in uses the seeded demo accounts, until SSO arrives (roadmap 1.4);
+  - sign-in uses the seeded demo accounts and passwords (with optional two-step sign-in, which you can require under **Settings → Security**), until SSO arrives (roadmap 1.4);
   - the vault key is an environment variable unless you configure a KMS (see above);
   - API services run one replica (roadmap 1.5).
 

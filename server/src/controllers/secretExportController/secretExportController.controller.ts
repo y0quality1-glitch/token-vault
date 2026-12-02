@@ -1,6 +1,6 @@
 import { PERMISSIONS } from '@token-vault/shared';
 import { APP_ROUTES } from '../../core/AppRoutes';
-import { orgCtx, requirePermission } from '../../middlewares/auth.middleware';
+import { orgCtx, requirePermission, requireRecentMfa } from '../../middlewares/auth.middleware';
 import SecretExportService from '../../services/secretExportService/secretExportService.service';
 import { BaseController, Reply } from '../baseController';
 import { adminGuards } from '../guards';
@@ -21,10 +21,10 @@ export class SecretExportController extends BaseController {
   protected _initialiseRoutes(): void {
     const P = PERMISSIONS;
     this.route('post', '/getall', [requirePermission(P.SECRET_READ_METADATA)], (req) => this.service.list(orgCtx(req)));
-    this.route('post', '/request', [requirePermission(P.SECRET_EXPORT)], async (req) => new Reply(await this.service.request(orgCtx(req), req.body ?? {}), 201));
+    this.route('post', '/request', [requirePermission(P.SECRET_EXPORT), requireRecentMfa], async (req) => new Reply(await this.service.request(orgCtx(req), req.body ?? {}), 201));
     this.route('post', '/approve', [requirePermission(P.SECRET_MANAGE_ACCESS)], (req) => this.service.decide(orgCtx(req), req.body ?? {}, 'APPROVED'));
     this.route('post', '/reject', [requirePermission(P.SECRET_MANAGE_ACCESS)], (req) => this.service.decide(orgCtx(req), req.body ?? {}, 'REJECTED'));
-    this.route('post', '/prepare', [requirePermission(P.SECRET_EXPORT)], (req) => this.service.prepare(orgCtx(req), req.body ?? {}));
+    this.route('post', '/prepare', [requirePermission(P.SECRET_EXPORT), requireRecentMfa], (req) => this.service.prepare(orgCtx(req), req.body ?? {}));
     this.route('get', '/download/:token', [requirePermission(P.SECRET_EXPORT)], (req) => this.service.download(orgCtx(req), String(req.params.token)));
   }
 }

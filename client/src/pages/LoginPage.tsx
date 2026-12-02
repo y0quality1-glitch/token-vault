@@ -19,7 +19,8 @@ const DEMO_ACCOUNTS: { email: string; role: Role; note: string }[] = [
 const DEMO_PASSWORD = 'TokenVault-Demo-2026';
 
 export function LoginPage() {
-  const { session, login, loading } = useAuth();
+  const { session, login, loading, verifyMfa, logout } = useAuth();
+  const [code, setCode] = useState('');
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -29,7 +30,8 @@ export function LoginPage() {
   const [forgotOpen, setForgotOpen] = useState(false);
   const [forgotMsg, setForgotMsg] = useState<string | null>(null);
 
-  if (!loading && session) return <Navigate to={session.currentOrganization ? '/' : '/select-org'} replace />;
+  if (!loading && session && !session.mfa?.pending) return <Navigate to={session.currentOrganization ? '/' : '/select-org'} replace />;
+  const needCode = !!session?.mfa?.pending;
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -42,6 +44,7 @@ export function LoginPage() {
     setPending(true);
     try {
       const s = await login(email, password);
+      if (s.mfa?.pending) return; // the second step: the code
       navigate(s.currentOrganization ? '/' : '/select-org', { replace: true });
     } catch (err) {
       setFormError(err instanceof ApiError ? err.message : 'Sign-in failed');
@@ -98,6 +101,38 @@ export function LoginPage() {
           <h2 className="text-xl font-semibold tracking-tight text-slate-900">Sign in to your workspace</h2>
           <p className="mt-1 text-sm text-slate-500">Use your organization account.</p>
 
+          {needCode ? (
+            <form
+              className="mt-6 space-y-4"
+              noValidate
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setFormError(null);
+                setPending(true);
+                try {
+                  const s = await verifyMfa(code);
+                  navigate(s.currentOrganization ? '/' : '/select-org', { replace: true });
+                } catch (err) {
+                  setFormError(err instanceof ApiError ? err.message : 'That code did not work');
+                  setCode('');
+                } finally {
+                  setPending(false);
+                }
+              }}
+            >
+              {formError && <Callout tone="danger">{formError}</Callout>}
+              <p className="text-sm text-slate-600">Enter the 6-digit code from your authenticator app, or one of your recovery codes.</p>
+              <Field label="Verification code" htmlFor="mfa-code">
+                <Input id="mfa-code" autoComplete="one-time-code" inputMode="text" autoFocus value={code} onChange={(e) => setCode(e.target.value)} placeholder="123456" className="font-mono tracking-widest" />
+              </Field>
+              <Button type="submit" className="w-full" size="lg" loading={pending} disabled={!code.trim()}>
+                Verify
+              </Button>
+              <button type="button" className="w-full text-sm text-slate-500 hover:underline" onClick={() => void logout()}>
+                Use another account
+              </button>
+            </form>
+          ) : (
           <form onSubmit={onSubmit} className="mt-6 space-y-4" noValidate>
             {formError && <Callout tone="danger">{formError}</Callout>}
             <Field label="Email" htmlFor="email" error={errors.email}>
@@ -115,6 +150,7 @@ export function LoginPage() {
               Sign in
             </Button>
           </form>
+          )}
 
           <div className="mt-8 rounded-lg border border-slate-200 bg-slate-50 p-4">
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Demo accounts (mock)</p>
