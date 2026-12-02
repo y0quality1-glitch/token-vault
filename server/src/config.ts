@@ -135,6 +135,16 @@ export const config = {
   webhookTls,
   /** Where the admin console is served; OAuth providers redirect back to <this>/oauth/callback. */
   consolePublicUrl: (process.env.CONSOLE_PUBLIC_URL ?? 'http://localhost:5173').replace(/\/$/, ''),
+  /**
+   * Passkeys (WebAuthn): the relying party id (the console's host name) and the origins the browser may
+   * report. Default: from CONSOLE_PUBLIC_URL. Passkeys are bound to the id: changing it orphans them.
+   */
+  get webauthnRpId(): string {
+    return process.env.WEBAUTHN_RP_ID || new URL(this.consolePublicUrl).hostname;
+  },
+  get webauthnOrigins(): string[] {
+    return (process.env.WEBAUTHN_ORIGINS ?? new URL(this.consolePublicUrl).origin).split(',').map((o) => o.trim().replace(/\/$/, '')).filter(Boolean);
+  },
   /** Signed provider catalog (optional; without it only the bundled definitions are used). */
   cmsCatalogUrl,
   cmsPublicKey,

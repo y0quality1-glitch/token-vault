@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { KeyRound, LogOut, MonitorSmartphone, ShieldCheck } from 'lucide-react';
+import { Fingerprint, KeyRound, LogOut, MonitorSmartphone, ShieldCheck } from 'lucide-react';
+import { passkeysSupported, registerPasskey } from '@/lib/passkeys';
 import QRCode from 'qrcode';
-import { PERMISSIONS, type ConsoleSession, type MfaRequirement, type Organization, type SessionInfo } from '@token-vault/shared';
+import { PERMISSIONS, type ConsolePasskey, type ConsoleSession, type MfaRequirement, type Organization, type SessionInfo } from '@token-vault/shared';
 import { useMutation, usePost } from '@/hooks/useApi';
 import { useAuth } from '@/context/AuthContext';
 import { api } from '@/lib/api';
@@ -53,6 +54,7 @@ function TwoStepCard() {
   const [manage, setManage] = useState<'disable' | 'regenerate' | null>(null);
   const start = useMutation(() => api.post<{ secret: string; otpauthUrl: string }>('/auth/mfa/totp/start'));
   const confirm = useMutation((c: string) => api.post<{ recoveryCodes: string[]; info: SessionInfo }>('/auth/mfa/totp/confirm', { code: c }));
+  const removeApp = useMutation(() => api.post<SessionInfo>('/auth/mfa/totp/remove'));
 
   async function begin() {
     const r = await start.run();
@@ -67,33 +69,64 @@ function TwoStepCard() {
             <ShieldCheck className="h-4 w-4 text-brand-600" /> Two-step sign-in
           </span>
         }
-        description="A code from an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password…) after your password."
+        description="After your password: a passkey (your device's fingerprint, face or PIN, a security key, or a password manager), or a code from an authenticator app."
         actions={mfa?.enrolled ? <Badge tone="green" dot>On</Badge> : <Badge tone="gray" dot>Off</Badge>}
       />
-      <CardBody className="space-y-4">
-        <FormError error={start.error ?? confirm.error} />
+      <CardBody className="space-y-5">
+        <FormError error={start.error ?? confirm.error ?? removeApp.error} />
+        <PasskeysSection
+          key={`${mfa?.enrolled}-${mfa?.methods?.passkeys ?? 0}`}
+          onAdded={(r) => {
+            setSession(r.info);
+            if (r.recoveryCodes.length) setCodes(r.recoveryCodes);
+          }}
+        />
+        {!setup && (
+          <div className="space-y-2 border-t border-slate-100 pt-4">
+            <p className="text-sm font-medium text-slate-800">
+              Authenticator app {mfa?.methods?.totp ? <Badge tone="green">Set up</Badge> : <Badge tone="gray">Not set up</Badge>}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {mfa?.methods?.totp ? (
+                <>
+                  <Button variant="outline" onClick={() => void begin()} loading={start.pending}>
+                    Move to another app
+                  </Button>
+                  {(mfa.methods.passkeys ?? 0) > 0 && (
+                    <Button
+                      variant="ghost"
+                      loading={removeApp.pending}
+                      onClick={async () => {
+                        const r = await removeApp.run();
+                        if (r) setSession(r);
+                      }}
+                    >
+                      Remove app
+                    </Button>
+                  )}
+                </>
+              ) : (
+                <Button variant={mfa?.enrolled ? 'outline' : 'primary'} onClick={() => void begin()} loading={start.pending}>
+                  Set up an authenticator app
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
         {mfa?.enrolled && !setup && (
-          <>
+          <div className="space-y-2 border-t border-slate-100 pt-4">
             <p className="text-sm text-slate-600">
-              Recovery codes left: <span className="font-medium">{mfa.recoveryCodesLeft}</span> of 10. Each works once if you lose your phone.
+              Recovery codes left: <span className="font-medium">{mfa.recoveryCodesLeft}</span> of 10. Each works once if you lose your devices.
             </p>
             <div className="flex flex-wrap gap-2">
               <Button variant="outline" onClick={() => setManage('regenerate')}>
                 New recovery codes
               </Button>
-              <Button variant="outline" onClick={() => void begin()} loading={start.pending}>
-                Move to another app
-              </Button>
               <Button variant="danger-outline" onClick={() => setManage('disable')}>
                 Turn off
               </Button>
             </div>
-          </>
-        )}
-        {!mfa?.enrolled && !setup && (
-          <Button onClick={() => void begin()} loading={start.pending}>
-            Set up an authenticator app
-          </Button>
+          </div>
         )}
         {setup && (
           <div className="space-y-3">
@@ -118,7 +151,7 @@ function TwoStepCard() {
                   const r = await confirm.run(code.trim());
                   if (r) {
                     setSession(r.info);
-                    setCodes(r.recoveryCodes);
+                    if (r.recoveryCodes.length) setCodes(r.recoveryCodes);
                     setSetup(null);
                     setCode('');
                     toast.success('Two-step sign-in is on');
@@ -147,6 +180,96 @@ function TwoStepCard() {
         />
       )}
     </Card>
+  );
+}
+
+function PasskeysSection({ onAdded }: { onAdded: (r: { recoveryCodes: string[]; info: SessionInfo }) => void }) {
+  const toast = useToast();
+  const { data, reload } = usePost<{ items: ConsolePasskey[] }>('/auth/mfa/passkeys');
+  const [name, setName] = useState('');
+  const [adding, setAdding] = useState(false);
+  const add = useMutation((n: string) => registerPasskey(n));
+  const remove = useMutation((id: string) => api.post<{ items: ConsolePasskey[] }>('/auth/mfa/passkey/remove', { id }));
+  const rename = useMutation((b: { id: string; name: string }) => api.post<{ items: ConsolePasskey[] }>('/auth/mfa/passkey/rename', b));
+  const supported = passkeysSupported();
+  return (
+    <div className="space-y-2">
+      <p className="flex items-center gap-2 text-sm font-medium text-slate-800">
+        <Fingerprint className="h-4 w-4 text-brand-600" /> Passkeys
+      </p>
+      <FormError error={add.error ?? remove.error ?? rename.error} />
+      {(data?.items ?? []).length > 0 && (
+        <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200" aria-label="Your passkeys">
+          {data!.items.map((p) => (
+            <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
+              <span>
+                <span className="font-medium text-slate-800">{p.name}</span>
+                <span className="ml-2 text-xs text-slate-500">
+                  {p.deviceType === 'multiDevice' ? 'Synced passkey' : 'Security key or single device'} · added {relativeTime(p.createdAt)}
+                  {p.lastUsedAt ? ` · last used ${relativeTime(p.lastUsedAt)}` : ''}
+                </span>
+              </span>
+              <span className="flex gap-1">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={async () => {
+                    const n = window.prompt('Name this passkey', p.name);
+                    if (n && (await rename.run({ id: p.id, name: n }))) reload();
+                  }}
+                >
+                  Rename
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label={`Remove ${p.name}`}
+                  onClick={async () => {
+                    if ((await remove.run(p.id)) !== undefined) {
+                      toast.success('Passkey removed', p.name);
+                      reload();
+                    }
+                  }}
+                >
+                  Remove
+                </Button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {!supported ? (
+        <p className="text-xs text-slate-500">This browser does not support passkeys.</p>
+      ) : adding ? (
+        <div className="flex flex-wrap items-end gap-2">
+          <Field label="Name for this passkey" htmlFor="passkey-name">
+            <Input id="passkey-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Work laptop" className="sm:w-56" />
+          </Field>
+          <Button
+            loading={add.pending}
+            onClick={async () => {
+              const r = await add.run(name || 'Passkey');
+              if (r) {
+                toast.success('Passkey added', r.passkey.name);
+                setAdding(false);
+                setName('');
+                reload();
+                onAdded(r);
+              }
+            }}
+          >
+            Create passkey
+          </Button>
+          <Button variant="ghost" onClick={() => setAdding(false)}>
+            Cancel
+          </Button>
+        </div>
+      ) : (
+        <Button variant="outline" onClick={() => setAdding(true)}>
+          Add a passkey
+        </Button>
+      )}
+    </div>
   );
 }
 
@@ -186,7 +309,7 @@ function ManageDialog({ kind, onClose, onDone }: { kind: 'disable' | 'regenerate
       open
       onClose={onClose}
       title={kind === 'disable' ? 'Turn off two-step sign-in?' : 'Replace your recovery codes?'}
-      description={kind === 'disable' ? 'Your account will be protected by your password alone.' : 'The old codes stop working.'}
+      description={kind === 'disable' ? 'Your passkeys, authenticator app and recovery codes are removed; your account will be protected by your password alone.' : 'The old codes stop working.'}
       footer={
         <>
           <Button variant="outline" onClick={onClose}>

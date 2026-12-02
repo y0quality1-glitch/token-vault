@@ -1,6 +1,6 @@
 # Security: threat model and hardening plan
 
-Status: assessment of the code on `main` (Secret Management phases 1–8), and a proposed hardening phase. Nothing in the plan is built yet.
+Status: assessment of the code on `main` (Secret Management phases 1–8), and a hardening phase in progress: **H1a** (two-step sign-in with authenticator apps, step-up, sessions, throttling) and **H1b passkeys** are done, **H2** (decisions the webhook checks) is in review; SSO and H3–H5 are not started.
 
 ## Summary
 
@@ -104,7 +104,7 @@ The most important boundary is the one between the control plane and the webhook
 
 | # | Gap | Impact | Likelihood | Priority |
 |---|---|---|---|---|
-| G1 | No MFA or SSO; 8-hour sessions with no idle timeout; no re-authentication before reveals | High | High | **1** |
+| G1 | No MFA or SSO; 8-hour sessions with no idle timeout; no re-authentication before reveals. *Now: passkeys, authenticator apps, step-up and idle timeouts are done (H1a, H1b); SSO remains* | High | High | **1** |
 | G2 | The webhook trusts every request signed with the shared secret: a compromised control plane can read every value | High | Low–medium | **1** |
 | G4 | Rate limits are in memory, per process; most endpoints have none; no password policy | Medium | High | **2** |
 | G6 | One Owner or Vault Admin can reveal any value or grant access alone | High | Low | **2** |
@@ -118,6 +118,8 @@ The most important boundary is the one between the control plane and the webhook
 Five steps. Each ends like the earlier phases: tests at every level, documentation, a PR.
 
 ### H1. People: MFA, SSO and sessions (G1, G4)
+
+*Status: done except SSO. Two-step sign-in with authenticator apps and passkeys, recovery codes, step-up, organization requirements, idle timeouts, session lists, password rules and database throttling are built (H1a, H1b).*
 
 - **MFA:** WebAuthn passkeys and TOTP for console users. An organization can require MFA for all members, or for Owner, Vault Admin and Security Admin only. Recovery codes, stored hashed.
 - **SSO:** OIDC sign-in (Okta, Microsoft Entra, Google), with role mapping from groups and optional SSO-only organizations. SAML later, if asked.

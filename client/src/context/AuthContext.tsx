@@ -7,7 +7,7 @@ interface AuthValue {
   loading: boolean;
   login: (email: string, password: string) => Promise<SessionInfo>;
   /** Second factor: completes a sign-in, or refreshes the session before a sensitive action. */
-  verifyMfa: (code: string) => Promise<SessionInfo>;
+  verifyMfa: (input: string | { passkey: unknown }) => Promise<SessionInfo>;
   setSession: (s: SessionInfo) => void;
   logout: () => Promise<void>;
   selectOrganization: (organizationId: string) => Promise<SessionInfo>;
@@ -55,8 +55,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setSession(s);
         return s;
       },
-      verifyMfa: async (code) => {
-        const s = await api.post<SessionInfo>('/auth/mfa/verify', { code });
+      verifyMfa: async (input) => {
+        const s = await api.post<SessionInfo>('/auth/mfa/verify', typeof input === 'string' ? { code: input } : input);
         setSession(s);
         return s;
       },

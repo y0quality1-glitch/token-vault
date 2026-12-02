@@ -11,6 +11,9 @@ import type { AdminContext } from '../../types/express';
 import { createjwt } from '../../utils/jwt/jwt';
 import { recordEvent } from '../auditService/auditService.service';
 import { ThrottledError, assertNotThrottled, clearFailures, recordFailure } from './throttle';
+import * as passkeys from './passkeys';
+import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server';
+import type { ConsolePasskey } from '@token-vault/shared';
 
 /** Whether an organization's MFA requirement covers a member with this role. */
 export function mfaRequiredFor(org: Pick<Organization, 'mfaRequirement'> | null, role: Role | null): boolean {
@@ -35,6 +38,7 @@ export async function sessionInfo(user: UserRecord, organizationId: string | nul
       enrollmentRequired: !user.mfaEnabledAt && mfaRequiredFor(org, current?.role ?? null),
       verifiedAt: session?.mfaVerifiedAt ?? null,
       recoveryCodesLeft: (mfaRecoveryCodes ?? []).filter((c) => !c.usedAt).length,
+      methods: { totp: !!user.mfaTotpSecret, passkeys: await passkeys.countPasskeys(user.id) },
     },
   };
 }
@@ -96,9 +100,10 @@ export default class AuthService {
 
   /** Checks a TOTP or recovery code, and records its use (a code works once). */
   private async checkSecondFactor(user: UserRecord, code: string): Promise<'totp' | 'recovery_code' | null> {
-    if (!user.mfaEnabledAt || !user.mfaTotpSecret) return null;
+    if (!user.mfaEnabledAt) return null;
     const c = code.trim();
     if (/^\d{6}$/.test(c.replace(/\s/g, ''))) {
+      if (!user.mfaTotpSecret) return null;
       const step = verifyTotp(open(user.mfaTotpSecret, user.id), c, user.mfaLastStep ?? null);
       if (step === null) return null;
       await orgRepo.updateUserSecurity(user.id, { mfaLastStep: step });
@@ -113,7 +118,7 @@ export default class AuthService {
   }
 
   /** POST /auth/mfa/verify: completes a sign-in, or refreshes the session for a sensitive action (step-up). */
-  async verifyMfa(ctx: AdminContext, code: string, meta: RequestMeta): Promise<SessionInfo> {
+  async verifyMfa(ctx: AdminContext, input: { code?: string; passkey?: AuthenticationResponseJSON }, meta: RequestMeta): Promise<SessionInfo> {
     const user = (await orgRepo.getUser(ctx.user.id))!;
     if (!user.mfaEnabledAt) throw new HttpError(409, 'MFA_NOT_ENROLLED', 'Set up an authenticator app first');
     try {
@@ -122,11 +127,11 @@ export default class AuthService {
       if (e instanceof ThrottledError) throw new HttpError(429, 'TOO_MANY_ATTEMPTS', e.message);
       throw e;
     }
-    const method = await this.checkSecondFactor(user, code);
+    const method = input.passkey ? ((await passkeys.verifyPasskey(user, ctx.session, input.passkey)) ? 'passkey' : null) : await this.checkSecondFactor(user, input.code ?? '');
     if (!method) {
       await recordFailure(user.email, meta.ip);
       await this.audit(user, 'auth.mfa_failed', { sourceIp: meta.ip }, 'warning');
-      throw new HttpError(401, 'MFA_CODE_INVALID', 'That code is not valid (or was already used). Enter the current code from your authenticator app, or a recovery code.');
+      throw new HttpError(401, 'MFA_CODE_INVALID', input.passkey ? 'That passkey could not be verified. Try again, or use your authenticator app or a recovery code.' : 'That code is not valid (or was already used). Enter the current code from your authenticator app, or a recovery code.');
     }
     await clearFailures(user.email);
     await sessionRepo.markMfaVerified(ctx.session.tokenHash);
@@ -150,9 +155,10 @@ export default class AuthService {
     const secret = open(user.mfaTotpPending, user.id);
     const step = verifyTotp(secret, code, null);
     if (step === null) throw new HttpError(400, 'MFA_CODE_INVALID', 'That code does not match. Check the time on your phone and enter the current code.');
-    const recoveryCodes = newRecoveryCodes();
-    const replacing = !!user.mfaEnabledAt;
-    await orgRepo.updateUserSecurity(user.id, { mfaTotpSecret: user.mfaTotpPending, mfaTotpPending: null, mfaEnabledAt: new Date().toISOString(), mfaLastStep: step, mfaRecoveryCodes: recoveryCodes.map((c) => ({ hash: hashRecoveryCode(c), usedAt: null })) });
+    const replacing = !!user.mfaTotpSecret;
+    // Recovery codes are made with the first second factor; adding another keeps them.
+    const recoveryCodes = user.mfaEnabledAt ? [] : newRecoveryCodes();
+    await orgRepo.updateUserSecurity(user.id, { mfaTotpSecret: user.mfaTotpPending, mfaTotpPending: null, mfaEnabledAt: user.mfaEnabledAt ?? new Date().toISOString(), mfaLastStep: step, ...(recoveryCodes.length ? { mfaRecoveryCodes: recoveryCodes.map((c) => ({ hash: hashRecoveryCode(c), usedAt: null })) } : {}) });
     await sessionRepo.markMfaVerified(ctx.session.tokenHash);
     await this.audit(user, replacing ? 'auth.mfa_replaced' : 'auth.mfa_enabled', { method: 'totp' }, 'warning');
     const session = await sessionRepo.getSessionByHash(ctx.session.tokenHash);
@@ -168,6 +174,7 @@ export default class AuthService {
     }
     if (!(await this.checkSecondFactor(user, code))) throw new HttpError(401, 'MFA_CODE_INVALID', 'That code is not valid');
     await orgRepo.updateUserSecurity(user.id, { mfaTotpSecret: null, mfaTotpPending: null, mfaEnabledAt: null, mfaLastStep: null, mfaRecoveryCodes: [] });
+    await passkeys.deleteAllPasskeys(user.id);
     await this.audit(user, 'auth.mfa_disabled', {}, 'warning');
     return sessionInfo((await orgRepo.getUser(user.id))!, ctx.session.organizationId, ctx.session);
   }
@@ -180,6 +187,58 @@ export default class AuthService {
     await orgRepo.updateUserSecurity(user.id, { mfaRecoveryCodes: recoveryCodes.map((c) => ({ hash: hashRecoveryCode(c), usedAt: null })) });
     await this.audit(user, 'auth.mfa_recovery_codes_replaced', {}, 'warning');
     return { recoveryCodes };
+  }
+
+  // ── passkeys (hardening H1b) ───────────────────────────────────
+
+  async passkeys(ctx: AdminContext): Promise<{ items: ConsolePasskey[] }> {
+    return { items: (await passkeys.listPasskeys(ctx.user.id)).map(passkeys.passkeyView) };
+  }
+
+  /** POST /auth/mfa/passkey/registerOptions: options for the browser to create a passkey. */
+  async passkeyRegistrationOptions(ctx: AdminContext) {
+    return passkeys.registrationOptions(ctx.user, ctx.session);
+  }
+
+  /** POST /auth/mfa/passkey/register: stores the new passkey; the first second factor also gets recovery codes. */
+  async registerPasskey(ctx: AdminContext, response: RegistrationResponseJSON, name: string): Promise<{ passkey: ConsolePasskey; recoveryCodes: string[]; info: SessionInfo }> {
+    const user = (await orgRepo.getUser(ctx.user.id))!;
+    const key = await passkeys.registerPasskey(user, ctx.session, response, name);
+    const recoveryCodes = user.mfaEnabledAt ? [] : newRecoveryCodes();
+    if (!user.mfaEnabledAt) await orgRepo.updateUserSecurity(user.id, { mfaEnabledAt: new Date().toISOString(), mfaRecoveryCodes: recoveryCodes.map((c) => ({ hash: hashRecoveryCode(c), usedAt: null })) });
+    await sessionRepo.markMfaVerified(ctx.session.tokenHash);
+    await this.audit(user, 'auth.passkey_added', { passkeyId: key.id, name: key.name, deviceType: key.deviceType }, 'warning');
+    const session = await sessionRepo.getSessionByHash(ctx.session.tokenHash);
+    return { passkey: passkeys.passkeyView(key), recoveryCodes, info: await sessionInfo((await orgRepo.getUser(user.id))!, session?.organizationId ?? null, session) };
+  }
+
+  /** POST /auth/mfa/passkey/options: options for signing in (or stepping up) with a passkey. */
+  async passkeyAuthenticationOptions(ctx: AdminContext) {
+    return passkeys.authenticationOptions((await orgRepo.getUser(ctx.user.id))!, ctx.session);
+  }
+
+  async renamePasskey(ctx: AdminContext, id: string, name: string) {
+    await passkeys.renamePasskey(ctx.user.id, id, name);
+    return this.passkeys(ctx);
+  }
+
+  /** Removes a passkey; the last remaining second factor is removed with "Turn off" instead. */
+  async removePasskey(ctx: AdminContext, id: string) {
+    const user = (await orgRepo.getUser(ctx.user.id))!;
+    if (!user.mfaTotpSecret && (await passkeys.countPasskeys(user.id)) <= 1) throw new HttpError(409, 'MFA_LAST_FACTOR', 'This is your only second factor: add another first, or turn two-step sign-in off');
+    await passkeys.deletePasskey(user.id, id);
+    await this.audit(user, 'auth.passkey_removed', { passkeyId: id }, 'warning');
+    return this.passkeys(ctx);
+  }
+
+  /** Removes the authenticator app while a passkey remains. */
+  async removeTotp(ctx: AdminContext): Promise<SessionInfo> {
+    const user = (await orgRepo.getUser(ctx.user.id))!;
+    if (!user.mfaTotpSecret) throw new HttpError(409, 'MFA_NOT_ENROLLED', 'No authenticator app is set up');
+    if (!(await passkeys.countPasskeys(user.id))) throw new HttpError(409, 'MFA_LAST_FACTOR', 'The authenticator app is your only second factor: add a passkey first, or turn two-step sign-in off');
+    await orgRepo.updateUserSecurity(user.id, { mfaTotpSecret: null, mfaTotpPending: null, mfaLastStep: null });
+    await this.audit(user, 'auth.mfa_app_removed', {}, 'warning');
+    return sessionInfo((await orgRepo.getUser(user.id))!, ctx.session.organizationId, ctx.session);
   }
 
   // ── sessions ───────────────────────────────────────────────────

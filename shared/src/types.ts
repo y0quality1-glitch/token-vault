@@ -63,7 +63,18 @@ export interface SessionInfo {
   role: Role | null;
   permissions: string[];
   /** Second factor of this session: enrolled, whether it must still be entered, whether enrollment is required, and when it was last entered. */
-  mfa?: { enrolled: boolean; pending: boolean; enrollmentRequired: boolean; verifiedAt: ISODate | null; recoveryCodesLeft: number };
+  mfa?: { enrolled: boolean; pending: boolean; enrollmentRequired: boolean; verifiedAt: ISODate | null; recoveryCodesLeft: number; methods?: { totp: boolean; passkeys: number } };
+}
+
+/** A passkey of the signed-in user (Settings → Security). Never the key itself. */
+export interface ConsolePasskey {
+  id: string;
+  name: string;
+  /** singleDevice: a security key; multiDevice: synced by a password manager or the platform. */
+  deviceType: string;
+  backedUp: boolean;
+  createdAt: ISODate;
+  lastUsedAt: ISODate | null;
 }
 
 /** A console session of the signed-in user (Account → Security). */
