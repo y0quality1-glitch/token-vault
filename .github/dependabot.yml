@@ -36,6 +36,15 @@ updates:
       # fails without TLS. Held at 3.24.x until the engine supports a pinned key (serverPublicKey).
       - dependency-name: mysql2
         versions: ['>=3.26.0']
+      # Node's types follow the Node the services run (22: CI, deploy/docker base images). A newer major
+      # describes APIs Node 22 does not have, or has with other types (node:crypto's JsonWebKey, CryptoKey).
+      # Bump it with the runtime.
+      - dependency-name: '@types/node'
+        update-types: [version-update:semver-major]
+      # TypeScript 7 is the native compiler: it drops baseUrl, requires "./" in paths and no longer loads
+      # @types/* without a "types" list. A planned migration, not a weekly bump.
+      - dependency-name: typescript
+        update-types: [version-update:semver-major]
   - package-ecosystem: github-actions
     directory: /
     schedule:
