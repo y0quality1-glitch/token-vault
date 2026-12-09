@@ -1,3 +1,4 @@
+import { asSystem, setScopeOrganization } from '../../databases/scope';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { PERMISSIONS, ROLE_PERMISSIONS, actingUserLabel, type OperationApproval, type SlackSettingsView } from '@token-vault/shared';
@@ -33,8 +34,9 @@ async function settingsFor(organizationId: string): Promise<SettingsRow | null> 
   return organizationId ? db.findOneBy(SlackSettingsEntity, { organizationId }) : null;
 }
 
+/** The organization a Slack workspace is connected to: any organization's, so it runs as the system (H4a). */
 async function settingsForTeam(teamId: string): Promise<SettingsRow | null> {
-  return teamId ? db.findOneBy(SlackSettingsEntity, { teamId }) : null;
+  return teamId ? asSystem('Slack workspace lookup', () => db.findOneBy(SlackSettingsEntity, { teamId })) : null;
 }
 
 /** Postgres unique_violation (23505), possibly wrapped by the driver or TypeORM. */
@@ -268,6 +270,7 @@ export async function handleInteraction(rawBody: string, headers: { timestamp?: 
   if (payload.type !== 'block_actions' || !action || (action.action_id !== 'tv_approve' && action.action_id !== 'tv_reject')) return { status: 200 };
   const reply = (body: Record<string, unknown>) => (payload.response_url ? respond(payload.response_url, body) : Promise.resolve());
   const orgId = settings.organizationId;
+  setScopeOrganization(orgId); // signed by that workspace: from here on, its organization only
   const approval = action.value ? await approvalRepo.getApproval(orgId, action.value) : null;
   if (!approval) {
     await reply(ephemeral('This approval no longer exists in Token Vault.'));

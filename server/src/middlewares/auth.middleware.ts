@@ -1,3 +1,4 @@
+import { setScopeOrganization } from '../databases/scope';
 import type { NextFunction, Request, Response } from 'express';
 import { roleHas, type Organization, type Permission, type Role } from '@token-vault/shared';
 import { config } from '../config';
@@ -64,11 +65,13 @@ async function loadSession(req: Request, lenient: boolean) {
   let org: Organization | null = null;
   let role: Role | null = null;
   if (session.organizationId) {
+    // Row-level security (H4a): the request acts in the session's organization, if the user is still a member.
+    setScopeOrganization(session.organizationId);
     const member = await orgRepo.getMembership(user.id, session.organizationId);
     if (member) {
       org = await orgRepo.getOrganization(member.organizationId);
       role = member.role;
-    }
+    } else setScopeOrganization(null);
   }
   const idleMs = (org?.sessionIdleMinutes ?? config.sessionIdleMinutes) * 60_000;
   const lastSeen = Date.parse(session.lastSeenAt ?? session.createdAt);

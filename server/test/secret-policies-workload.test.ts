@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { useTestDatabase } from './helpers/database';
 import { createServer, type Server } from 'node:http';
 import { generateKeyPairSync, randomBytes, sign as signData, type KeyObject } from 'node:crypto';
 import { BUILTIN_SECRET_TYPES, summarizeSecretPayload, validateSecretPayload, validateSecretTypeDefinition, type SecretPayload } from '@token-vault/shared';
@@ -106,7 +107,7 @@ suite('Secret policies and workload identity', () => {
   let served: unknown = { keys: [] };
 
   beforeAll(async () => {
-    process.env.DATABASE_URL = url;
+    await useTestDatabase(url!);
     process.env.WEBHOOK_SIGNING_SECRET ??= randomBytes(32).toString('base64url');
     process.env.AUDIT_SIGNING_KEY ??= randomBytes(32).toString('base64url');
     process.env.DB_POOL_MAX = '4';

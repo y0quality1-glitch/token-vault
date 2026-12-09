@@ -8,6 +8,7 @@ import { errorMiddleware, notFoundMiddleware } from './core/ApiError';
 import { decisionJwks } from './lib/decision-token';
 import { webhookDecisionPublicKey } from './lib/webhook-decision';
 import { adminRateLimit, agentAuthFailureLimit } from './lib/rate-limit';
+import { requestScope } from './databases/scope';
 import { config } from './config';
 import { requestLogger } from './middlewares/http.middleware';
 import { registerSlackApprovals } from './services/slackService/slackService.service';
@@ -35,6 +36,8 @@ export class App {
     const app = this.app;
     app.disable('x-powered-by');
     app.set('trust proxy', config.trustProxy); // default loopback: the Vite dev proxy
+    // Hardening H4a: each request starts with no organization; authentication sets one (row-level security).
+    app.use((_req, _res, next) => requestScope(next));
     app.use(requestLogger);
     app.use(helmet());
     // Same origin only (the console proxies /api); no cross-origin browser access.

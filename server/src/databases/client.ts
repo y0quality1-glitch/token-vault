@@ -23,6 +23,12 @@ export const db: EntityManager = new Proxy({} as EntityManager, {
 
 export const transaction = <T>(fn: (tx: EntityManager) => Promise<T>): Promise<T> => AppDatabase.getInstance().executeInTransaction(fn);
 
+/** A transaction as the tables' owner (DATABASE_MIGRATION_URL): only the demo reset and tamper demonstration. */
+export const ownerTransaction = <T>(fn: (tx: EntityManager) => Promise<T>): Promise<T> => AppDatabase.getInstance().executeAsOwner(fn);
+
+/** Whether row-level security applies to the app's role (known after runMigrations). */
+export const rlsStatus = () => AppDatabase.getInstance().rls;
+
 /** Connects and applies pending migrations (start-up, tests). */
 export async function runMigrations(): Promise<string[]> {
   const database = AppDatabase.getInstance();

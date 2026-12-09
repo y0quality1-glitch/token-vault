@@ -65,6 +65,7 @@ node deploy/compose/smoke-test.mjs
   - the APIs, the webhook and PostgreSQL sit on internal networks;
   - only the webhook can reach the internet, which live provider calls need.
 - **Hardening:** every container runs with a read-only root filesystem, no capabilities and `no-new-privileges`.
+- **Database roles:** the control plane connects as `token_vault_app`, which row-level security applies to, and runs migrations as `token_vault`, the tables' owner (see *Database roles and row-level security* below). A volume created before this change lacks `token_vault_app`; create it as shown there.
 - **Data:** lives in the `pgdata` volume. `docker compose down` keeps it; `down -v` deletes it. After deleting it, regenerate the secrets with `--force`.
 - **Smoke test:** works against any deployment, given its console and CMS URLs. It signs in with the demo accounts, checks the CMS catalog sync, the signed webhook health challenge and one agent request end to end, then revokes what it created.
 
@@ -98,7 +99,7 @@ Each service's Secret comes from your secrets manager through External Secrets O
 
 | Entry | Keys |
 | --- | --- |
-| `token-vault/server` | `DATABASE_URL`, `WEBHOOK_SIGNING_SECRET`, `WEBHOOK_PREVIOUS_SIGNING_SECRETS`, `AUDIT_SIGNING_KEY`, `SESSION_JWT_SECRET`, `CMS_PUBLIC_KEY` |
+| `token-vault/server` | `DATABASE_URL` (app role), `DATABASE_MIGRATION_URL` (owner), `WEBHOOK_SIGNING_SECRET`, `WEBHOOK_PREVIOUS_SIGNING_SECRETS`, `AUDIT_SIGNING_KEY`, `SESSION_JWT_SECRET`, `CMS_PUBLIC_KEY` |
 | `token-vault/webhook` | `WEBHOOK_DATABASE_URL`, `WEBHOOK_SIGNING_SECRET`, `WEBHOOK_PREVIOUS_SIGNING_SECRETS`, `VAULT_ENCRYPTION_KEY`, `VAULT_PREVIOUS_ENCRYPTION_KEYS`, `CMS_PUBLIC_KEY` |
 | `token-vault/cms-api` | `CMS_DATABASE_URL`, `CMS_SIGNING_PRIVATE_KEY`, `CMS_JWT_SECRET` |
 
@@ -256,6 +257,25 @@ Besides the HMAC signature, every request the control plane sends to a webhook c
 
 A refused request answers `DENIED_BY_CUSTOMER` (403); the control plane audits it like its own refusals. Rules apply within about 5 seconds on every webhook instance sharing the database.
 
+## Database roles and row-level security
+
+Every table that holds an organization's data has a PostgreSQL row-level security policy (hardening H4a). It applies only to a role that is not a superuser, has no BYPASSRLS, and should not own the tables. So the control plane uses two roles:
+
+| Variable | Role | Used for |
+| --- | --- | --- |
+| `DATABASE_URL` | App role, e.g. `token_vault_app`: `LOGIN NOSUPERUSER NOBYPASSRLS`, `CONNECT` on the database | Every request and background job |
+| `DATABASE_MIGRATION_URL` | The tables' owner, e.g. `token_vault` | Migrations at start-up, the grants below, the demo reset |
+
+- **Grants:** after migrating, the server grants the app role what it needs: rows in every table, append-only on `audit_events` and `access_requests` (no UPDATE, DELETE or TRUNCATE), nothing on `tv_migrations`. You only create the role and grant `CONNECT`.
+- **Compose and the local Kubernetes overlay** create both roles (`CONTROL_PLANE_APP_DB_PASSWORD`). For a managed database, or a volume created before this change:
+
+  ```sql
+  CREATE ROLE token_vault_app LOGIN PASSWORD '…' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+  GRANT CONNECT ON DATABASE token_vault TO token_vault_app;
+  ```
+- **Start-up check:** the server logs whether RLS is enforced. With `DATABASE_MIGRATION_URL` unset, one role does both: as the owner, RLS still applies (it is forced) but the role could turn it off, and the server warns. As a superuser or with BYPASSRLS, RLS doesn't apply at all, and in production the server refuses to start unless `ALLOW_DATABASE_RLS_BYPASS=true`.
+- **Pooling:** the organization is set per transaction (`set_config(…, true)`), so PgBouncer in transaction mode works.
+
 ## Staging checklist
 
 - **TLS** at the ingress or load balancer, with `CONSOLE_PUBLIC_URL` set to the console's https URL (OAuth redirects use it).
@@ -263,7 +283,7 @@ A refused request answers `DENIED_BY_CUSTOMER` (403); the control plane audits i
 - **Client addresses:** behind a load balancer or ingress, set `TRUST_PROXY` on the control plane (`1` for one proxy hop, or the proxies' subnets). Otherwise rate limits and the audit log see the balancer's address, and one busy client can hit the shared limit for everyone.
 - **Dual control:** turn it on under **Settings → Security** for production reveals, production grants, workload identities, policy changes, admin roles and security settings. It needs at least two members who can approve (Owner or Security Admin).
 - **Control-plane decisions** required on every webhook (`CONTROL_PLANE_DECISION_KEYS`, see above), with `WEBHOOK_DECISION_KEY` kept apart from the control plane's other secrets.
-- **Databases:** managed PostgreSQL, one database and role per service. Give the webhook its own server, in the customer's environment. Keep backups of the webhook's database together with its `VAULT_ENCRYPTION_KEY`: one is useless without the other.
+- **Databases:** managed PostgreSQL, one database and role per service; for the control plane, an app role and the owner (`DATABASE_URL`, `DATABASE_MIGRATION_URL`, see above), with the start-up log saying row-level security is enforced. Give the webhook its own server, in the customer's environment. Keep backups of the webhook's database together with its `VAULT_ENCRYPTION_KEY`: one is useless without the other.
 - **Secrets** come from your secrets manager (`overlays/external-secrets`). Rotate them with the documented steps in the README (*Rotating keys*), which need no downtime.
 - **CMS:** set `CMS_ADMIN_DIRECT_PUBLISH=false` to require two people per publication. The Kubernetes base already does.
 - **Providers:** start with `UPSTREAM_MODE=mock`. Switch applications to live one at a time with `PROVIDER_MODES=github=live,…`.

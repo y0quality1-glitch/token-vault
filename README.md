@@ -293,7 +293,9 @@ token-vault/
 | `WEBHOOK_SIGNING_SECRET` | HMAC secret shared with the webhook (32+ bytes); signs every request |
 | `WEBHOOK_PREVIOUS_SIGNING_SECRETS` | Optional, comma-separated: old secrets still accepted on webhook responses during a rotation |
 | `DEFAULT_WEBHOOK_URL` | Pre-filled webhook URL and the seeded webhook endpoint |
-| `DATABASE_URL` | PostgreSQL connection string (required) |
+| `DATABASE_URL` | PostgreSQL connection string (required). Use a role that doesn't own the tables, so row-level security applies to it (see docs/DEPLOYMENT.md) |
+| `DATABASE_MIGRATION_URL` | Optional: the tables' owner, used for migrations and the demo reset; the server then grants `DATABASE_URL`'s role only row access. Unset: `DATABASE_URL` does both |
+| `ALLOW_DATABASE_RLS_BYPASS` | `true` lets production start when `DATABASE_URL`'s role is a superuser or has BYPASSRLS, so row-level security doesn't apply. Default: refuse |
 | `AUDIT_SIGNING_KEY` | HMAC key (32+ characters) for the audit chain signatures (required). Never stored in the database. Changing it makes existing signatures fail verification; key rotation is not supported in the POC |
 | `WEBHOOK_DECISION_KEY` | Seed (32+ random characters) of the Ed25519 key that signs a decision for every request to a customer webhook. Keep it apart from other secrets. Unset: derived from `AUDIT_SIGNING_KEY`. The public key is at `GET /.well-known/token-vault-webhook-key` and on **Webhook Health** |
 | `SESSION_JWT_SECRET` | Signs console sessions (HS256 JWT, 32+ characters). Required in production; elsewhere derived from `AUDIT_SIGNING_KEY` when unset |

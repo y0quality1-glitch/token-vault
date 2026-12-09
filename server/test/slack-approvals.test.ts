@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { useTestDatabase } from './helpers/database';
 import { createHmac, randomBytes } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 
@@ -75,7 +76,7 @@ suite('Slack approvals', () => {
     await new Promise<void>((r) => slackServer.listen(0, '127.0.0.1', r));
     slackUrl = `http://127.0.0.1:${(slackServer.address() as { port: number }).port}`;
     process.env.SLACK_API_URL = slackUrl;
-    process.env.DATABASE_URL = url;
+    await useTestDatabase(url!);
     process.env.WEBHOOK_SIGNING_SECRET ??= randomBytes(32).toString('base64url');
     process.env.AUDIT_SIGNING_KEY ??= randomBytes(32).toString('base64url');
     process.env.DB_POOL_MAX = '4';

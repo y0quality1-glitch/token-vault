@@ -61,6 +61,13 @@ if (databaseReadUrl && !/^postgres(ql)?:\/\//.test(databaseReadUrl)) {
   console.error('[api] DATABASE_READ_URL must be a postgres:// URL (a read replica), or unset.');
   process.exit(1);
 }
+// Hardening H4a: migrations (and the demo reset) as the tables' owner; the app as a role without
+// ownership, so it cannot switch row-level security off, change tables or TRUNCATE.
+const databaseMigrationUrl = process.env.DATABASE_MIGRATION_URL ?? '';
+if (databaseMigrationUrl && !/^postgres(ql)?:\/\//.test(databaseMigrationUrl)) {
+  console.error('[api] DATABASE_MIGRATION_URL must be a postgres:// URL (the role that owns the tables), or unset.');
+  process.exit(1);
+}
 const databaseSsl = (process.env.DATABASE_SSL ?? 'off').toLowerCase();
 if (!['off', 'require'].includes(databaseSsl)) {
   console.error('[api] DATABASE_SSL must be "off" (default) or "require" (TLS with certificate validation).');
@@ -91,6 +98,13 @@ export const config = {
   port: Number(process.env.PORT ?? 4000),
   databaseUrl,
   databaseReadUrl: databaseReadUrl || null,
+  /** Owner connection for migrations and the demo reset; unset: DATABASE_URL does both (one role). */
+  databaseMigrationUrl: databaseMigrationUrl || null,
+  /**
+   * Production refuses to start when the app's database role bypasses row-level security
+   * (superuser or BYPASSRLS), unless this is set (ALLOW_DATABASE_RLS_BYPASS=true).
+   */
+  allowRlsBypass: (process.env.ALLOW_DATABASE_RLS_BYPASS ?? '').toLowerCase() === 'true',
   databaseSsl: databaseSsl === 'require',
   auditSigningKey,
   dbPoolMax: Number(process.env.DB_POOL_MAX ?? 10),

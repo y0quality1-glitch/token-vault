@@ -31,6 +31,9 @@ const pgPort = process.env.POSTGRES_PORT ?? (existsSync(rootEnv) ? readFileSync(
 // Specs that connect to PostgreSQL themselves (34: dynamic secrets) read the port from here.
 process.env.E2E_PG_PORT = pgPort;
 const databaseUrl = process.env.E2E_DATABASE_URL ?? `postgres://token_vault:token_vault@127.0.0.1:${pgPort}/token_vault_e2e`;
+// The server queries as the app role, so row-level security applies to the whole suite; the URL
+// above (the owner) runs migrations and the reset (hardening H4a; the role is in scripts/pg-init.sql).
+const appDatabaseUrl = process.env.E2E_DATABASE_APP_URL ?? `postgres://token_vault_app:token_vault_app@127.0.0.1:${pgPort}/token_vault_e2e`;
 // Customer-zone database for the webhook (separate role), also wiped on start.
 const webhookDatabaseUrl = process.env.E2E_WEBHOOK_DATABASE_URL ?? `postgres://token_vault_customer:token_vault_customer@127.0.0.1:${pgPort}/token_vault_customer_e2e`;
 
@@ -109,7 +112,8 @@ export default defineConfig({
         ADMIN_RATE_LIMIT_PER_MINUTE: '20000',
         AGENT_AUTH_FAILURES_PER_MINUTE: '1000',
         DEFAULT_WEBHOOK_URL: 'http://localhost:4100',
-        DATABASE_URL: databaseUrl,
+        DATABASE_URL: appDatabaseUrl,
+        DATABASE_MIGRATION_URL: databaseUrl,
         SEED_MODE: 'reset',
         HEARTBEAT_INTERVAL_MS: '30000',
         // Secret lifecycle job and notification delivery run often, so 33-secret-lifecycle.spec.ts sees them act.

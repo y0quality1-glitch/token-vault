@@ -1,6 +1,6 @@
 # Security: threat model and hardening plan
 
-Status: assessment of the code on `main` (Secret Management phases 1–8), and a hardening phase in progress: **H1a** (two-step sign-in with authenticator apps, step-up, sessions, throttling), **H1b passkeys** and **H2** (decisions the webhook checks) are done, **H3** (dual control and shared rate limits) is in review; SSO, H4 and H5 are not started.
+Status: assessment of the code on `main` (Secret Management phases 1–8), and a hardening phase in progress: **H1a** (two-step sign-in with authenticator apps, step-up, sessions, throttling), **H1b passkeys** and **H2** (decisions the webhook checks), **H3** (dual control and shared rate limits) and the CI part of **H5** are done; **H4a** (row-level security and separate database roles) is in review; SSO, H4b (audit anchoring) and H4c (alerts) are not started.
 
 ## Summary
 
@@ -14,7 +14,7 @@ The current build is not hardened for production. The main gaps:
 1. Console sign-in has no MFA or SSO.
 2. The webhook trusts any request the control plane signs, so the control plane is a single point of trust.
 3. Rate limits live in each process's memory.
-4. There is no row-level isolation in the database.
+4. There is no row-level isolation in the database. *Now: row-level security on every organization table (H4a).*
 5. No external security testing has been done.
 
 The README describes its security model as a proof of concept, and this assessment agrees. The hardening phase below closes these gaps in five steps, in order of risk.
@@ -81,7 +81,7 @@ The most important boundary is the one between the control plane and the webhook
 | | Exporting everything | Export needs another member's approval, a passphrase, and rate limits | — |
 | | Tampering with the audit trail | Append-only triggers; hash chain + HMAC; Verify integrity | Removing the newest records is detectable only against an external copy of the chain head (G5) |
 | **Compromised CI pipeline** | Uses the pipeline's access | Workload identity narrowed by repository, branch and environment; short sessions | Depends on narrow bindings (see CI_CD.md) |
-| **Cross-tenant** | Another organization's data | Every query filters by organization; the webhook checks `org_id` per record | No database-level enforcement such as row-level security (G3) |
+| **Cross-tenant** | Another organization's data | Every query filters by organization; PostgreSQL row-level security limits every query to the request's organization (H4a); the webhook checks `org_id` per record | The few deliberate cross-organization lookups (credential and sign-in lookups) run as "system"; RLS guards against application bugs, not against code that sets the scope itself |
 | **Supply chain** | Malicious npm dependency | Lock file; few runtime dependencies in the webhook; CI audits dependencies, registry signatures, code, history and images (H5) | Audits catch known vulnerabilities only, not a new malicious release |
 | **Denial of service** | Flooding sign-in or agent endpoints | Per-grant rate limits for integrations | No global or per-address limits on most endpoints (G4) |
 
@@ -108,7 +108,7 @@ The most important boundary is the one between the control plane and the webhook
 | G2 | The webhook trusts every request signed with the shared secret: a compromised control plane can read every value | High | Low–medium | **1** |
 | G4 | Rate limits are in memory, per process; most endpoints have none; no password policy. *Now: database-backed limits shared across instances, and a password policy (H1a, H3)* | Medium | High | **2** |
 | G6 | One Owner or Vault Admin can reveal any value or grant access alone. *Now: dual control, per organization (H3)* | High | Low | **2** |
-| G3 | Organization isolation only in application code | High | Low | **3** |
+| G3 | Organization isolation only in application code. *Now: row-level security in PostgreSQL, enforced for the app's role (H4a)* | High | Low | **3** |
 | G5 | Audit chain head not anchored outside the database | Medium | Low | **3** |
 | G7 | No alerts on unusual access (bursts, new source addresses, off-hours) | Medium | Medium | **3** |
 | G8 | No dependency, code, secret or container scanning; no external penetration test. *Now: the scanning runs in CI and blocks on high findings (H5); the penetration test remains* | Unknown | — | **1** (before production) |
@@ -146,6 +146,14 @@ Five steps. Each ends like the earlier phases: tests at every level, documentati
 ### H4. Data isolation, audit anchoring and detection (G3, G5, G7)
 
 - **Row-level security:** PostgreSQL RLS on every table with an organization column; the API sets the organization per transaction. A separate database role for migrations, and no TRUNCATE for the app role.
+
+  *Status: built (H4a).*
+  - **Policy:** 29 organization tables and `organizations` itself have a `tv_organization` policy, enabled and forced. A row is visible and writable only when its organization is the request's (`tv.org_id`), or when the transaction runs as system (`tv.system`). Writing a row into another organization, or moving one there, is refused by the database.
+  - **Scope per request:** every request starts with no organization, so it sees nothing. Authentication (console session, agent key, delegation token, workload session, Slack signature) sets the organization. Each query runs in a transaction whose first statement sets the two settings with `set_config(…, true)`, so they end with the transaction and never pass to the next user of a pooled connection.
+  - **System scope:** used only where a lookup must cross organizations before the organization is known (an agent key, a delegation or workload token, a person's own memberships, a Slack workspace), by background jobs and by the demo reset. Each use names its reason in the code (`asSystem`).
+  - **Not covered:** sign-in sessions (they belong to a person, who may belong to several organizations), users and passkeys, throttling and rate-limit counters, and the provider catalog state. None holds an organization's data.
+  - **Roles:** the server connects as a role that doesn't own the tables (`DATABASE_URL`). Migrations and the demo reset use the owner (`DATABASE_MIGRATION_URL`). The app role can read and write rows, only append to `audit_events` and `access_requests`, and has no TRUNCATE, no DDL and no access to the migrations table. At start-up the server reports whether RLS is enforced; in production it refuses to start as a superuser or a role with BYPASSRLS (`ALLOW_DATABASE_RLS_BYPASS=true` overrides).
+  - **Limit:** the settings are ordinary session variables. They protect against a query that forgets its organization filter, not against code that runs on the app's connection and sets them itself (for example after SQL injection). The append-only grants hold even then.
 - **Audit anchoring:** the audit chain head is signed and published periodically (to object storage with object lock, or a notification channel), and verification compares against it.
 - **Alerts:** rules on the audit stream:
   - an agent reading many secrets in a short time;

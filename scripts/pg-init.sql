@@ -7,11 +7,22 @@
 --   token_vault_customer  customer webhook   -> token_vault_customer, *_test, *_e2e
 --   token_vault_cms       provider CMS       -> token_vault_cms, *_test, *_e2e
 -- The control plane's role cannot connect to the customer or CMS databases.
+-- token_vault_app is the control plane's app role (hardening H4a): it doesn't own the tables, so
+-- row-level security applies to it. token_vault (the owner) runs migrations and grants it rights.
 
 SELECT 'CREATE DATABASE token_vault_test OWNER token_vault'
 WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'token_vault_test') \gexec
 SELECT 'CREATE DATABASE token_vault_e2e OWNER token_vault'
 WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'token_vault_e2e') \gexec
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'token_vault_app') THEN
+    CREATE ROLE token_vault_app LOGIN PASSWORD 'token_vault_app' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+  END IF;
+END $$;
+
+GRANT CONNECT ON DATABASE token_vault, token_vault_test, token_vault_e2e TO token_vault_app;
 
 DO $$
 BEGIN
