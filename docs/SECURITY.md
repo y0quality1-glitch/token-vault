@@ -82,7 +82,7 @@ The most important boundary is the one between the control plane and the webhook
 | | Tampering with the audit trail | Append-only triggers; hash chain + HMAC; Verify integrity | Removing the newest records is detectable only against an external copy of the chain head (G5) |
 | **Compromised CI pipeline** | Uses the pipeline's access | Workload identity narrowed by repository, branch and environment; short sessions | Depends on narrow bindings (see CI_CD.md) |
 | **Cross-tenant** | Another organization's data | Every query filters by organization; the webhook checks `org_id` per record | No database-level enforcement such as row-level security (G3) |
-| **Supply chain** | Malicious npm dependency | Lock file; few runtime dependencies in the webhook | No dependency, code or container scanning in CI (G8) |
+| **Supply chain** | Malicious npm dependency | Lock file; few runtime dependencies in the webhook; CI audits dependencies, registry signatures, code, history and images (H5) | Audits catch known vulnerabilities only, not a new malicious release |
 | **Denial of service** | Flooding sign-in or agent endpoints | Per-grant rate limits for integrations | No global or per-address limits on most endpoints (G4) |
 
 ## Controls in place
@@ -111,7 +111,7 @@ The most important boundary is the one between the control plane and the webhook
 | G3 | Organization isolation only in application code | High | Low | **3** |
 | G5 | Audit chain head not anchored outside the database | Medium | Low | **3** |
 | G7 | No alerts on unusual access (bursts, new source addresses, off-hours) | Medium | Medium | **3** |
-| G8 | No dependency, code, secret or container scanning; no external penetration test | Unknown | — | **1** (before production) |
+| G8 | No dependency, code, secret or container scanning; no external penetration test. *Now: the scanning runs in CI and blocks on high findings (H5); the penetration test remains* | Unknown | — | **1** (before production) |
 
 ## Hardening plan
 
@@ -163,12 +163,48 @@ Five steps. Each ends like the earlier phases: tests at every level, documentati
 - **External penetration test** of the console, agent API and webhook, against a deployment with mTLS and KMS. Findings fixed and retested.
 - **Threat model review** with the penetration testers; this document updated with the results.
 - **Done when:** CI blocks on high-severity findings, and the penetration test report has no open high or critical findings.
+- **Status:** the CI part is built (see "Security checks in CI" below). The penetration test and the threat model review are external and not started.
 
 ### Later, if customers need it
 
 - HSM support through PKCS#11 for the webhook key, and FIPS-validated crypto builds.
 - Customer-managed keys per organization in a multi-tenant control plane.
 - Signed and reproducible builds.
+
+## Security checks in CI
+
+The **Security** workflow (`.github/workflows/security.yml`) runs on every pull request, on every push to `main`, and every Monday, so new advisories against unchanged code show up. Each check fails the build on a **high or critical** finding; moderate and lower findings are reported but don't block.
+
+| Check | What it covers | Blocks on |
+|---|---|---|
+| `npm audit` | Every workspace's dependencies, development ones included | High, critical |
+| `npm audit signatures` | Registry signatures and provenance of every installed package | Any invalid signature |
+| `pip-audit` | The Python SDK, and the Python tools CI installs (`deploy/k8s/requirements.txt`) | Any known vulnerability |
+| CodeQL | JavaScript/TypeScript, Python and the workflows, with the `security-extended` queries; test code is excluded (`.github/codeql/codeql-config.yml`) | Security severity 7.0 or above (`.github/scripts/sarif-gate.mjs`) |
+| gitleaks | Every commit in the history | Any finding not listed in `.gitleaksignore` |
+| Trivy | The five images' OS packages and runtime, built from `deploy/docker` | High, critical, where a fix exists |
+
+**SBOMs:** each image run uploads two CycloneDX files as the `sbom-<image>` artifact, kept for 90 days:
+- `<image>.image.cdx.json` lists the image's contents.
+- `<image>.npm.cdx.json` lists the production npm packages bundled into it. The service images hold one bundled file, not `node_modules`, so an image scanner can't see these packages; `npm audit` covers them.
+
+**Images:** the runtime stages apply the base image's security updates at build time (`apk upgrade`). The service images also drop npm, yarn and corepack, which the services never run.
+
+**Dependabot** (`.github/dependabot.yml`) opens grouped weekly pull requests for npm, GitHub Actions and pip. Base images are build arguments and are updated by hand.
+
+**When a check fails:**
+1. Upgrade the package or base image. That is the normal fix.
+2. If no fix exists and the finding doesn't apply to Token Vault, record it with the reason and a review date: an exception in `.trivyignore` for an image finding, an inline `gitleaks:allow` comment or a fingerprint in `.gitleaksignore` for a test value, or a `<rule-id> <file>` line in `.github/codeql/accepted-findings.txt` for a CodeQL finding.
+3. Never weaken a gate to get a pull request through.
+
+**CodeQL findings accepted** (`.github/codeql/accepted-findings.txt`, each with its reason; review by 2027-06-30). No rule is turned off; the same finding in any other file still fails the build:
+- `js/user-controlled-bypass` in the session check, delegations, the broker and Slack settings. The condition only decides whether a verification step runs (a user token, a new bot token), and skipping it grants nothing.
+- `js/disabling-certificate-validation` in the webhook. The TLS handshake accepts a missing client certificate so probes reach `/healthz`, and every `/internal` route refuses a request without a verified certificate.
+- `js/missing-rate-limiting` on the webhook's `/internal` routes. Only the control plane can call them (mutual TLS, HMAC, a signed decision per request), and it rate-limits its own callers.
+
+**Accepted for now (moderate, no fix without a major upgrade):**
+- `typeorm` 0.3 pulls in vulnerable `glob` and `minimatch`. TypeORM applies them only to file patterns from its own configuration, never to user input. The fix is TypeORM 1.x.
+- `drizzle-kit`, a development tool, pulls in an old `esbuild`.
 
 ## Operating securely today (before hardening)
 

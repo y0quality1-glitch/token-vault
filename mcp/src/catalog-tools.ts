@@ -58,7 +58,7 @@ export function catalogTools(body: AgentOperationsBody, grantedDestructive: Read
 }
 
 function buildTool(p: ProviderShape, o: OperationShape): CatalogTool {
-  const shape: ZodRawShape = {};
+  const shape: Record<string, ZodTypeAny> = {};
   const resourceKeys = [p.resource, ...p.resource_fields].map((f) => f.name);
   shape[p.resource.name] = resourceSchema(p.resource, o.requires_resource);
   for (const f of p.resource_fields) shape[f.name] = resourceSchema(f, false);

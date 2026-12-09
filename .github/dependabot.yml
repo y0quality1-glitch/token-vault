@@ -1,0 +1,24 @@
+# Hardening H5: weekly update pull requests, grouped so they stay few. Security updates for
+# vulnerable dependencies are separate (repository setting "Dependabot security updates"). Base images are
+# build arguments (deploy/docker/*.Dockerfile, deploy/compose/docker-compose.yml), updated by hand.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']
+  - package-ecosystem: pip
+    directories: [/sdk-python, /deploy/k8s]
+    schedule:
+      interval: weekly

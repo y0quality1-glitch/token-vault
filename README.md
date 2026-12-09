@@ -80,7 +80,7 @@ npm run test:e2e    # Playwright: full demo script + scenarios in Chromium
 
 The end-to-end suite starts all five services itself (ports 4000, 4100, 4200, 5173 and 5174 must be free), so stop `npm run dev` first. It uses its own databases, `token_vault_e2e`, `token_vault_customer_e2e` and `token_vault_cms_e2e` (created by `npm run db:up`; override with `E2E_DATABASE_URL`, `E2E_WEBHOOK_DATABASE_URL` and `E2E_CMS_DATABASE_URL`), which are wiped at the start of each run, so your local dev data is untouched. It generates throwaway secrets per run and passes them as environment variables. After the run, it fails if any token, agent credential, private key, signing secret or encryption key appears in the server, webhook or CMS logs. If Chromium is not installed yet, run `npx -w e2e playwright install chromium` once. The HTML report is in `e2e/playwright-report/`.
 
-CI (`.github/workflows/ci.yml`) runs typecheck, unit tests and the build on every push to `main` and every pull request, then the end-to-end suite. On failure, the Playwright report and service logs are uploaded as an artifact.
+CI (`.github/workflows/ci.yml`) runs typecheck, unit tests and the build on every push to `main` and every pull request, then the end-to-end suite. On failure, the Playwright report and service logs are uploaded as an artifact. The **Security** workflow (`.github/workflows/security.yml`) audits dependencies, runs CodeQL, scans the git history for secrets and the images for vulnerabilities, and publishes SBOMs. It blocks on high and critical findings; see [docs/SECURITY.md](docs/SECURITY.md#security-checks-in-ci).
 
 ### Secrets at runtime only
 
