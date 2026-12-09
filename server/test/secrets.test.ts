@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useTestDatabase } from './helpers/database';
 import { randomBytes } from 'node:crypto';
 import { BUILTIN_SECRET_TYPES, summarizeSecretPayload, validateSecretPayload, validateSecretTypeDefinition, type SecretPayload } from '@token-vault/shared';
 
@@ -79,7 +80,7 @@ suite('Secrets', () => {
     m.svc.create(ctx, { name: 'orders-db', description: 'Orders database', typeKey: 'postgresql', environment: 'production', project: 'shop', tags: ['pci'], metadata: { host: 'db.internal', port: 5432 }, payload: { username: 'orders', password: PASSWORD }, activate: true, ...extra } as any);
 
   beforeAll(async () => {
-    process.env.DATABASE_URL = url;
+    await useTestDatabase(url!);
     process.env.WEBHOOK_SIGNING_SECRET ??= randomBytes(32).toString('base64url');
     process.env.AUDIT_SIGNING_KEY ??= randomBytes(32).toString('base64url');
     process.env.DB_POOL_MAX = '4';

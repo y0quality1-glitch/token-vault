@@ -1,3 +1,4 @@
+import { asSystem, setScopeOrganization } from '../../databases/scope';
 import { WORKLOAD_SESSION_PREFIX } from '@token-vault/shared';
 import { resolveWorkloadSession } from '../workloadIdentityService/workloadIdentityService.service';
 import { z } from 'zod';
@@ -634,8 +635,10 @@ export async function budgetUsageFor(grants: GrantRecord[]): Promise<Map<string,
  */
 export async function verifyAgentKey(token: string): Promise<{ agent: AgentRecord | null; ok: boolean; previousKeyExpiresAt: string | null; reason?: string }> {
   const parsed = parseAgentCredential(token);
-  const agent = parsed ? await agentRepo.findAgentByKeyId(parsed.keyId) : null;
+  // H4a: the key id names the agent before its organization is known; from then on the request acts in it.
+  const agent = parsed ? await asSystem('agent key lookup', () => agentRepo.findAgentByKeyId(parsed.keyId)) : null;
   if (!parsed || !agent) return { agent: null, ok: false, previousKeyExpiresAt: null };
+  setScopeOrganization(agent.organizationId);
   if (agent.credentialKeyId === parsed.keyId) return { agent, ok: verifySecret(token, agent.credentialHash), previousKeyExpiresAt: null };
   const until = agent.previousCredentialExpiresAt;
   if (!agent.previousCredentialHash || !until || Date.parse(until) <= Date.now()) {

@@ -1,3 +1,4 @@
+import { asSystem, setScopeOrganization } from '../../databases/scope';
 import type { SelectQueryBuilder } from 'typeorm';
 import { DelegationEntity } from '../../entities';
 import { BaseServices } from '../baseService';
@@ -79,8 +80,10 @@ export function statusOf(d: DelegationRecord, chain: DelegationRecord[], now = D
  */
 export async function resolveDelegationToken(token: string, now = Date.now()): Promise<{ ok: true; agent: AgentRecord; ctx: DelegationContext } | { ok: false; agent: AgentRecord | null; delegation: DelegationRecord | null; code: string; reason: string }> {
   const parsed = parseDelegationToken(token);
-  const d = parsed ? await delegationRepo.findByKeyId(parsed.keyId) : null;
+  // H4a: the key id names the delegation before its organization is known; from then on the request acts in it.
+  const d = parsed ? await asSystem('delegation key lookup', () => delegationRepo.findByKeyId(parsed.keyId)) : null;
   if (!parsed || !d) return { ok: false, agent: null, delegation: null, code: DECISION_CODES.AGENT_UNAUTHENTICATED, reason: 'Delegation token is invalid or unknown.' };
+  setScopeOrganization(d.organizationId);
   const agent = await agentRepo.getAgent(d.organizationId, d.agentId);
   if (!verifySecret(token, d.credentialHash)) return { ok: false, agent, delegation: null, code: DECISION_CODES.AGENT_UNAUTHENTICATED, reason: 'Delegation token is invalid or unknown.' };
   if (!agent) return { ok: false, agent: null, delegation: d, code: DECISION_CODES.AGENT_UNAUTHENTICATED, reason: 'The agent this delegation belongs to no longer exists.' };

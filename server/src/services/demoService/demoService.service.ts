@@ -1,4 +1,4 @@
-import { transaction } from '../../databases/client';
+import { ownerTransaction } from '../../databases/client';
 import { HttpError } from '../../lib/errors';
 import { resetDatabase } from '../../store/seed';
 import type { AdminContext } from '../../types/express';
@@ -25,7 +25,7 @@ export default class DemoService {
    * hash chain still detects the change. Owner only, and itself audited.
    */
   async tamperAudit(ctx: OrgContext) {
-    const target = await transaction(async (tx) => {
+    const target = await ownerTransaction(async (tx) => {
       const [raw]: { id: string; seq: string; actor_name: string }[] = await tx.query(
         'SELECT id, seq, actor_name FROM audit_events WHERE organization_id = $1 AND seq IS NOT NULL ORDER BY seq DESC LIMIT 1',
         [ctx.org.id],

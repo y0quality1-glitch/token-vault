@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useTestDatabase } from './helpers/database';
 import { createDecipheriv, createHash, randomBytes, scryptSync } from 'node:crypto';
 import { BUILTIN_SECRET_TYPES, summarizeSecretPayload, validateCustomSecretType, validateSecretPayload, validateSecretTypeDefinition, type SecretPayload, type SecretTypeDefinition } from '@token-vault/shared';
 
@@ -95,7 +96,7 @@ suite('Secret providers: leases, provider rotation and health, custom types, imp
   const pgDynamic = { host: 'db.internal', port: 5432, database: 'orders', username: 'vault_admin', password: 'admin-password-123', creationStatements: 'GRANT SELECT ON ALL TABLES IN SCHEMA public TO {{name}}' };
 
   beforeAll(async () => {
-    process.env.DATABASE_URL = url;
+    await useTestDatabase(url!);
     process.env.WEBHOOK_SIGNING_SECRET ??= randomBytes(32).toString('base64url');
     process.env.AUDIT_SIGNING_KEY ??= randomBytes(32).toString('base64url');
     process.env.DB_POOL_MAX = '4';

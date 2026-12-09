@@ -12,7 +12,8 @@ import { chainBatch } from '../services/auditService/chain';
 import { generateAgentCredential, hashSecret } from '../lib/crypto';
 import { correlationId, newId, requestId } from '../lib/ids';
 import type { Organization } from '@token-vault/shared';
-import { db as pg, transaction, type Executor } from '../databases/client';
+import { db as pg, ownerTransaction, transaction, type Executor } from '../databases/client';
+import { asSystem } from '../databases/scope';
 import * as t from '../entities';
 import type { AgentRecord, GrantRecord, IntegrationRecord, MemberRecord, UserRecord, WebhookRecord } from './types';
 
@@ -508,13 +509,13 @@ export async function seedIfEmpty(): Promise<boolean> {
  * Wipes all control-plane data and restores the seeded demo state, atomically.
  * Sessions are kept (seeded user IDs are stable), so signed-in admins stay signed in.
  * TRUNCATE bypasses the append-only row triggers on the audit tables by design: this
- * is the POC's demo reset, not an operation a production system would expose.
+ * is the POC's demo reset, not an operation a production system would expose. It runs as the
+ * tables' owner (TRUNCATE) and as the system: it rewrites every organization (H4a).
  */
 export async function resetDatabase(ex: Executor = pg) {
   const run = async (tx: Executor) => {
     await tx.query(`TRUNCATE ${[...TABLES_IN_INSERT_ORDER, 'provider_catalog_state', 'oauth_pending', 'certificate_requests', 'secret_export_requests', 'secret_leases', 'custom_secret_types', 'notification_deliveries', 'notification_channels', 'rotation_jobs', 'secret_policies', 'secret_retrieval_approvals', 'secret_access_grants', 'secret_versions', 'secrets'].join(', ')} CASCADE`);
     await insertSeed(buildSeed(), tx);
   };
-  if (ex === pg) await transaction(run);
-  else await run(ex);
+  await asSystem('demo reset', () => (ex === pg ? ownerTransaction(run) : run(ex)));
 }

@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { useTestDatabase } from './helpers/database';
 import { randomBytes } from 'node:crypto';
 
 /**
@@ -19,7 +20,7 @@ suite('PostgreSQL storage', () => {
   };
 
   beforeAll(async () => {
-    process.env.DATABASE_URL = url;
+    await useTestDatabase(url!);
     process.env.WEBHOOK_SIGNING_SECRET ??= randomBytes(32).toString('base64url');
     process.env.AUDIT_SIGNING_KEY ??= randomBytes(32).toString('base64url');
     process.env.DB_POOL_MAX = '4';
@@ -59,11 +60,16 @@ suite('PostgreSQL storage', () => {
     expect(await m.repos.grantRepo.getGrant(IDS.sandboxOrg, IDS.grtIssue)).toBeNull();
   });
 
-  it('rejects UPDATE and DELETE on audit tables (append-only trigger)', async () => {
-    const { db } = m.client;
+  it('rejects UPDATE and DELETE on audit tables: the app role has no such privilege, and the trigger stops the owner', async () => {
+    const { db, ownerTransaction } = m.client;
     const cause = (p: Promise<unknown>) => p.then(() => 'no error', (e: Error & { cause?: Error }) => e.cause?.message ?? e.message);
-    expect(await cause(db.query(`update audit_events set actor_name = 'tampered'`))).toMatch(/append-only \(UPDATE rejected\)/);
-    expect(await cause(db.query('delete from access_requests'))).toMatch(/append-only \(DELETE rejected\)/);
+    // The app's role (H4a): read and append only.
+    expect(await cause(db.query(`update audit_events set actor_name = 'tampered'`))).toMatch(/permission denied for table audit_events/);
+    expect(await cause(db.query('delete from access_requests'))).toMatch(/permission denied for table access_requests/);
+    expect(await cause(db.query('truncate audit_events'))).toMatch(/permission denied for table audit_events/);
+    // The owner still meets the append-only trigger.
+    expect(await cause(ownerTransaction((tx) => tx.query(`update audit_events set actor_name = 'tampered'`)))).toMatch(/append-only \(UPDATE rejected\)/);
+    expect(await cause(ownerTransaction((tx) => tx.query('delete from access_requests')))).toMatch(/append-only \(DELETE rejected\)/);
   });
 
   it('stores only a hash of session tokens', async () => {

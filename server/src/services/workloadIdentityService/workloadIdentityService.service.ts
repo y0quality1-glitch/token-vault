@@ -4,6 +4,7 @@ import { WORKLOAD_LIMITS, WORKLOAD_SESSION_PREFIX, bindingMatches, workloadBindi
 import { config } from '../../config';
 import { hit } from '../../lib/rate-limit';
 import { db, transaction } from '../../databases/client';
+import { asSystem, setScopeOrganization } from '../../databases/scope';
 import { AgentEntity, WorkloadIdentityEntity, WorkloadSessionEntity } from '../../entities';
 import { hashSecret, verifySecret } from '../../lib/crypto';
 import { HttpError, badRequest, conflict, notFound } from '../../lib/errors';
@@ -83,8 +84,10 @@ export function parseWorkloadSession(token: string): { keyId: string } | null {
 export async function resolveWorkloadSession(token: string): Promise<AgentRecord | null> {
   const parsed = parseWorkloadSession(token);
   if (!parsed) return null;
-  const s = await db.findOneBy(WorkloadSessionEntity, { keyId: parsed.keyId });
+  // H4a: the key id names the session before its organization is known; from then on the request acts in it.
+  const s = await asSystem('workload session lookup', () => db.findOneBy(WorkloadSessionEntity, { keyId: parsed.keyId }));
   if (!s || s.revokedAt || Date.parse(s.expiresAt) <= Date.now() || !verifySecret(token, s.credentialHash)) return null;
+  setScopeOrganization(s.organizationId);
   return agentRepo.getAgent(s.organizationId, s.agentId);
 }
 
@@ -273,10 +276,12 @@ export default class WorkloadIdentityService {
     const t = d.token;
 
     // The identity: same issuer, an audience the token carries (and the one named, if any).
-    const candidates = (await db.findBy(WorkloadIdentityEntity, { issuer: t.iss, enabled: true })).filter((e) => t.aud.includes(e.audience) && (!identityId || e.id === identityId));
+    // H4a: any organization may trust this issuer, so the lookup crosses organizations; then the request acts in the one found.
+    const candidates = (await asSystem('workload identity lookup', () => db.findBy(WorkloadIdentityEntity, { issuer: t.iss, enabled: true }))).filter((e) => t.aud.includes(e.audience) && (!identityId || e.id === identityId));
     if (!candidates.length) throw new WorkloadLoginError(401, 'WORKLOAD_TOKEN_INVALID', `No workload identity trusts tokens from "${t.iss.slice(0, 200)}" for audience ${t.aud.join(', ').slice(0, 200) || '(none)'}.`);
     if (candidates.length > 1) throw new WorkloadLoginError(409, 'WORKLOAD_AMBIGUOUS', 'Several workload identities trust this issuer and audience; give identity_id');
     const e = candidates[0]!;
+    setScopeOrganization(e.organizationId);
     const actor: Actor = { type: 'SYSTEM', id: `workload:${e.id}`, name: `Workload (${e.name})` };
     const refuse = async (status: number, code: string, reason: string, extra: Record<string, unknown> = {}): Promise<never> => {
       await recordEvent({ orgId: e.organizationId, actor, eventType: 'workload.login_failed', target: { type: 'workload_identity', id: e.id, name: e.name }, outcome: 'DENIED', severity: 'warning', metadata: { reasonCode: code, reason, sourceIp: input.sourceIp, subject: typeof t.claims.sub === 'string' ? t.claims.sub.slice(0, 300) : null, ...extra } });

@@ -30,6 +30,7 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run node deploy/compose/generate-env.mjs first}
       CONTROL_PLANE_DB_PASSWORD: ${CONTROL_PLANE_DB_PASSWORD}
+      CONTROL_PLANE_APP_DB_PASSWORD: ${CONTROL_PLANE_APP_DB_PASSWORD}
       WEBHOOK_DB_PASSWORD: ${WEBHOOK_DB_PASSWORD}
       CMS_DB_PASSWORD: ${CMS_DB_PASSWORD}
     volumes:
@@ -95,7 +96,9 @@ services:
     build: { context: ../.., dockerfile: deploy/docker/service.Dockerfile, args: { SERVICE: server, NODE_IMAGE: "${NODE_IMAGE:-node:22-alpine}" } }
     environment:
       PORT: "4000"
-      DATABASE_URL: postgres://token_vault:${CONTROL_PLANE_DB_PASSWORD}@postgres:5432/token_vault
+      # Queries run as token_vault_app, which row-level security applies to; migrations as the owner (H4a)
+      DATABASE_URL: postgres://token_vault_app:${CONTROL_PLANE_APP_DB_PASSWORD}@postgres:5432/token_vault
+      DATABASE_MIGRATION_URL: postgres://token_vault:${CONTROL_PLANE_DB_PASSWORD}@postgres:5432/token_vault
       WEBHOOK_SIGNING_SECRET: ${WEBHOOK_SIGNING_SECRET}
       WEBHOOK_PREVIOUS_SIGNING_SECRETS: ${WEBHOOK_PREVIOUS_SIGNING_SECRETS:-}
       AUDIT_SIGNING_KEY: ${AUDIT_SIGNING_KEY}

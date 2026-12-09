@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { useTestDatabase } from './helpers/database';
 import { randomBytes } from 'node:crypto';
 
 /**
@@ -24,9 +25,9 @@ suite('audit integrity and access reviews', () => {
     const { rows, legacy } = await m.repos.auditRepo.chainRows('audit_events', ORG);
     return m.chain.verify(m.config.config.auditSigningKey, 'audit_events', ORG, rows, legacy);
   };
-  /** What an attacker with database write access can do: bypass the append-only trigger. */
+  /** What an attacker with the tables' owner role can do: bypass the append-only trigger (the app's role can't, H4a). */
   const asDbAttacker = async (statement: string, params: unknown[]) => {
-    await m.client.transaction(async (tx) => {
+    await m.client.ownerTransaction(async (tx) => {
       await tx.query('ALTER TABLE audit_events DISABLE TRIGGER audit_events_append_only');
       await tx.query(statement, params);
       await tx.query('ALTER TABLE audit_events ENABLE TRIGGER audit_events_append_only');
@@ -34,7 +35,7 @@ suite('audit integrity and access reviews', () => {
   };
 
   beforeAll(async () => {
-    process.env.DATABASE_URL = url;
+    await useTestDatabase(url!);
     process.env.WEBHOOK_SIGNING_SECRET ??= randomBytes(32).toString('base64url');
     process.env.AUDIT_SIGNING_KEY ??= randomBytes(32).toString('base64url');
     process.env.DB_POOL_MAX = '8';

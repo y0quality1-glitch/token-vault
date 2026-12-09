@@ -1,3 +1,4 @@
+import { inOrganization } from '../../databases/scope';
 import { DUAL_CONTROL_KINDS, MFA_ADMIN_ROLES, ROLE_PERMISSIONS, type DualControlKind, type ConsoleSession, type MfaRequirement, type Organization, type Role, type SessionInfo } from '@token-vault/shared';
 import { config } from '../../config';
 import type { LoginDto } from '../../databases/repository/auth/auth.dto';
@@ -25,7 +26,7 @@ export async function sessionInfo(user: UserRecord, organizationId: string | nul
   const memberships = await orgRepo.membershipsForUser(user.id);
   const current = organizationId ? memberships.find((m) => m.organizationId === organizationId) : undefined;
   const { passwordHash: _ph, mfaTotpSecret: _s, mfaTotpPending: _p, mfaLastStep: _l, mfaRecoveryCodes, passwordChangedAt: _c, ...publicUser } = user;
-  const org = current ? await orgRepo.getOrganization(current.organizationId) : null;
+  const org = current ? await inOrganization(current.organizationId, () => orgRepo.getOrganization(current.organizationId)) : null;
   return {
     user: publicUser,
     memberships,
@@ -69,8 +70,9 @@ export interface RequestMeta {
 export default class AuthService {
   /** Audits an account event in each organization the user belongs to (account events have no single organization). */
   private async audit(user: Pick<UserRecord, 'id' | 'fullName'>, eventType: string, metadata: Record<string, unknown> = {}, severity: 'info' | 'warning' = 'info') {
+    // Each event is written in its own organization (row-level security, H4a).
     for (const m of await orgRepo.membershipsForUser(user.id)) {
-      await recordEvent({ orgId: m.organizationId, actor: { type: 'USER', id: user.id, name: user.fullName }, eventType, target: { type: 'user', id: user.id, name: user.fullName }, severity, metadata });
+      await inOrganization(m.organizationId, () => recordEvent({ orgId: m.organizationId, actor: { type: 'USER', id: user.id, name: user.fullName }, eventType, target: { type: 'user', id: user.id, name: user.fullName }, severity, metadata }));
     }
   }
 
@@ -169,7 +171,7 @@ export default class AuthService {
   async disableMfa(ctx: AdminContext, code: string): Promise<SessionInfo> {
     const user = (await orgRepo.getUser(ctx.user.id))!;
     for (const m of await orgRepo.membershipsForUser(user.id)) {
-      const org = await orgRepo.getOrganization(m.organizationId);
+      const org = await inOrganization(m.organizationId, () => orgRepo.getOrganization(m.organizationId));
       if (mfaRequiredFor(org, m.role)) throw new HttpError(409, 'MFA_REQUIRED_BY_ORGANIZATION', `${org?.name ?? 'An organization'} requires a second factor for your role`);
     }
     if (!(await this.checkSecondFactor(user, code))) throw new HttpError(401, 'MFA_CODE_INVALID', 'That code is not valid');
@@ -311,7 +313,7 @@ export default class AuthService {
   }
 
   async selectOrganization(ctx: AdminContext, organizationId: string): Promise<SessionInfo> {
-    if (!(await orgRepo.getMembership(ctx.user.id, organizationId))) throw forbidden('You are not a member of that organization');
+    if (!(await inOrganization(organizationId, () => orgRepo.getMembership(ctx.user.id, organizationId)))) throw forbidden('You are not a member of that organization');
     await sessionRepo.setSessionOrganization(ctx.session.tokenHash, organizationId);
     return sessionInfo(ctx.user, organizationId, await sessionRepo.getSessionByHash(ctx.session.tokenHash));
   }

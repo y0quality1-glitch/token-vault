@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { useTestDatabase } from './helpers/database';
 import { generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 
 /**
@@ -48,7 +49,7 @@ suite('delegation to sub-agents', () => {
   const failure = (p: Promise<unknown>) => p.then(() => 'no error', (e: Error & { details?: unknown }) => `${e.message} ${JSON.stringify(e.details ?? '')}`);
 
   beforeAll(async () => {
-    process.env.DATABASE_URL = url;
+    await useTestDatabase(url!);
     process.env.WEBHOOK_SIGNING_SECRET ??= randomBytes(32).toString('base64url');
     process.env.AUDIT_SIGNING_KEY ??= randomBytes(32).toString('base64url');
     process.env.DB_POOL_MAX = '4';

@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useTestDatabase } from './helpers/database';
 import { createHash, randomBytes } from 'node:crypto';
 import { BUILTIN_SECRET_TYPES, summarizeSecretPayload, validateSecretPayload, validateSecretTypeDefinition, type CertificateInfo, type SecretPayload, type SecretTypeDefinition } from '@token-vault/shared';
 
@@ -120,7 +121,7 @@ suite('Keys and certificates: certificate expiry and renewal, key operations wit
   const events = async (targetId: string) => ((await m.client.db.find(m.entities.AuditEventEntity, { where: { targetId }, order: { createdAt: 'ASC' } })) as any[]).map((e) => e.eventType);
 
   beforeAll(async () => {
-    process.env.DATABASE_URL = url;
+    await useTestDatabase(url!);
     process.env.WEBHOOK_SIGNING_SECRET ??= randomBytes(32).toString('base64url');
     process.env.AUDIT_SIGNING_KEY ??= randomBytes(32).toString('base64url');
     process.env.DB_POOL_MAX = '4';

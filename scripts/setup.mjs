@@ -24,7 +24,10 @@ if (PG_PORT_SET !== undefined && !/^\d{2,5}$/.test(PG_PORT_SET)) {
   process.exit(1);
 }
 const PG_PORT = PG_PORT_SET ?? '5432';
-const DEFAULT_DATABASE_URL = `postgres://token_vault:token_vault@127.0.0.1:${PG_PORT}/token_vault`;
+// The server queries as token_vault_app, which row-level security applies to, and migrates as the
+// tables' owner (hardening H4a; both roles come from scripts/pg-init.sql).
+const DEFAULT_DATABASE_URL = `postgres://token_vault_app:token_vault_app@127.0.0.1:${PG_PORT}/token_vault`;
+const DEFAULT_DATABASE_MIGRATION_URL = `postgres://token_vault:token_vault@127.0.0.1:${PG_PORT}/token_vault`;
 // Customer zone: separate database and role (see scripts/pg-init.sql).
 const DEFAULT_WEBHOOK_DATABASE_URL = `postgres://token_vault_customer:token_vault_customer@127.0.0.1:${PG_PORT}/token_vault_customer`;
 const serverEnv = resolve(root, 'server/.env');
@@ -96,6 +99,7 @@ if (
       'DEFAULT_WEBHOOK_URL=http://localhost:4100',
       '# Local Postgres from docker-compose.yml (npm run db:up). Development credentials only.',
       `DATABASE_URL=${DEFAULT_DATABASE_URL}`,
+      `DATABASE_MIGRATION_URL=${DEFAULT_DATABASE_MIGRATION_URL}`,
       'HEARTBEAT_INTERVAL_MS=30000',
       '',
     ].join('\n'),
@@ -112,6 +116,14 @@ if (addVar(serverEnv, 'AUDIT_SIGNING_KEY', `\nAUDIT_SIGNING_KEY=${randomBytes(32
 
 // Upgrade: server/.env files created before PostgreSQL support lack DATABASE_URL.
 if (addVar(serverEnv, 'DATABASE_URL', `\nDATABASE_URL=${DEFAULT_DATABASE_URL}\n`)) console.log('[setup] added DATABASE_URL to server/.env');
+
+// Hardening H4a: an older server/.env connects as the tables' owner, which row-level security
+// binds only loosely. Not rewritten here: on an existing volume the app role needs `npm run db:init`.
+if (readText(serverEnv) !== undefined && readVar(serverEnv, 'DATABASE_MIGRATION_URL') === undefined) {
+  console.log('[setup] server/.env connects as the database owner. For row-level security to apply, run `npm run db:init`, then set in server/.env:');
+  console.log(`[setup]   DATABASE_URL=${DEFAULT_DATABASE_URL}`);
+  console.log(`[setup]   DATABASE_MIGRATION_URL=${DEFAULT_DATABASE_MIGRATION_URL}`);
+}
 
 if (
   createFile(
@@ -212,7 +224,7 @@ for (const [file, name] of [[serverEnv, 'server/.env'], [webhookEnv, 'webhook/.e
 // POSTGRES_PORT set: point the local database URLs (127.0.0.1 or localhost) at that port.
 if (PG_PORT_SET) {
   for (const [file, name] of [[serverEnv, 'server/.env'], [webhookEnv, 'webhook/.env'], [cmsEnv, 'cms/api/.env']]) {
-    if (rewrite(file, (text) => text.replace(/^((?:WEBHOOK_|CMS_)?DATABASE_URL=postgres(?:ql)?:\/\/[^@\s]*@(?:127\.0\.0\.1|localhost):)\d+(\/)/gm, `$1${PG_PORT}$2`))) {
+    if (rewrite(file, (text) => text.replace(/^((?:WEBHOOK_|CMS_)?DATABASE_(?:MIGRATION_)?URL=postgres(?:ql)?:\/\/[^@\s]*@(?:127\.0\.0\.1|localhost):)\d+(\/)/gm, `$1${PG_PORT}$2`))) {
       console.log(`[setup] ${name}: database port ${PG_PORT} (POSTGRES_PORT)`);
     }
   }
