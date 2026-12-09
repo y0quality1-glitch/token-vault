@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Ban, Github, Pencil, Play, Power, RefreshCw, Trash2 } from 'lucide-react';
+import { Ban, Pencil, Play, Power, RefreshCw, Trash2 } from 'lucide-react';
+import { Github } from '@/components/ui/github-icon';
 import { PERMISSIONS, ROTATION_INTERVAL_OPTIONS, rotationState, type AccessMode, type IntegrationDetail } from '@token-vault/shared';
 import { getProvider, operationLabel } from '@/lib/providers';
 import { useApi, useMutation } from '@/hooks/useApi';

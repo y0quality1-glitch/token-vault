@@ -1,4 +1,5 @@
-import { BarChart3, Bot, Briefcase, Calendar, Cloud, CreditCard, Database, FileText, GitBranch, Github, Mail, MessageSquare, Plug, Shield, Ticket, Users, type LucideIcon } from 'lucide-react';
+import { BarChart3, Bot, Briefcase, Calendar, Cloud, CreditCard, Database, FileText, GitBranch, Mail, MessageSquare, Plug, Shield, Ticket, Users, type LucideIcon } from 'lucide-react';
+import { Github } from './github-icon';
 import { cn } from '@/lib/utils';
 
 /**
