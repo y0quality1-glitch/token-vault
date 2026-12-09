@@ -323,6 +323,8 @@ export const SECRET_NOTIFICATION_EVENTS = [
   'secret.access_denied',
   'secret.revoked',
   'secret.provider_failure',
+  // Hardening H4b: each new audit anchor, so a copy of the chain head lands outside the database.
+  'audit.anchored',
 ] as const;
 export type SecretNotificationEvent = (typeof SECRET_NOTIFICATION_EVENTS)[number];
 
@@ -337,6 +339,7 @@ export const SECRET_NOTIFICATION_EVENT_LABELS: Record<SecretNotificationEvent, s
   'secret.access_denied': 'Secret access denied',
   'secret.revoked': 'Secret revoked',
   'secret.provider_failure': 'Provider failure',
+  'audit.anchored': 'Audit anchor',
 };
 
 export const NOTIFICATION_CHANNEL_KINDS = ['EMAIL', 'WEBHOOK', 'SLACK'] as const;

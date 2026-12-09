@@ -12,6 +12,7 @@
     "db:migrate": "tsx src/databases/migrate.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "3.1152.0",
     "@simplewebauthn/server": "14.1.0",
     "@token-vault/shared": "0.1.0",
     "class-transformer": "^0.5.1",

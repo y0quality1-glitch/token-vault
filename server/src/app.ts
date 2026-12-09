@@ -9,6 +9,7 @@ import { decisionJwks } from './lib/decision-token';
 import { webhookDecisionPublicKey } from './lib/webhook-decision';
 import { adminRateLimit, agentAuthFailureLimit } from './lib/rate-limit';
 import { requestScope } from './databases/scope';
+import { auditAnchorPublicKey } from './lib/audit-anchor';
 import { config } from './config';
 import { requestLogger } from './middlewares/http.middleware';
 import { registerSlackApprovals } from './services/slackService/slackService.service';
@@ -54,6 +55,11 @@ export class App {
     // Public keys for decision tokens (integrations in decision-only or short-lived credential mode).
     app.get('/.well-known/jwks.json', (_req, res) => void res.set('cache-control', 'public, max-age=300').json(decisionJwks()));
     // The key customer webhooks pin to check that each request comes with a decision from this control plane (CONTROL_PLANE_DECISION_KEYS).
+    // Hardening H4b: the key audit anchors verify with, for checking a kept copy anywhere.
+    app.get('/.well-known/token-vault-audit-anchor-key', (_req, res) => {
+      const { publicKey, kid } = auditAnchorPublicKey();
+      res.set('cache-control', 'public, max-age=300').json({ publicKey, kid, algorithm: 'Ed25519', signs: 'canonical JSON (sorted keys) of every anchor field except sig' });
+    });
     app.get('/.well-known/token-vault-webhook-key', (_req, res) => {
       const k = webhookDecisionPublicKey();
       res.set('cache-control', 'public, max-age=300').json({ publicKey: k.publicKey, kid: k.kid, env: `CONTROL_PLANE_DECISION_KEYS=${k.publicKey}` });
