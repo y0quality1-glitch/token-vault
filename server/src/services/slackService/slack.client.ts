@@ -40,21 +40,22 @@ export const slack = {
   userEmail: async (token: string, user: string) => (await call<{ user: { profile?: { email?: string } } }>('users.info', token, { user })).user.profile?.email ?? null,
 };
 
-const SLACK_HOOKS_ORIGIN = 'https://hooks.slack.com';
-
 /** Replies through an interaction's response_url (replaces the message, or answers only the clicker). */
 export async function respond(responseUrl: string, body: Record<string, unknown>): Promise<void> {
   // Only Slack's own hooks origin (https, default port) or the configured stand-in is called with
-  // interaction replies. The request goes to that fixed origin; only the path and query come from
-  // the payload, so no other host, scheme or port can be reached.
+  // interaction replies. The URL is that fixed origin, "/", then the payload's path and query, joined
+  // as text: resolving the path against the origin (new URL(path, origin)) would let "//other.host/…"
+  // replace the host.
   let target: URL;
   try {
     target = new URL(responseUrl);
   } catch {
     return;
   }
-  const standIn = new URL(config.slackApiUrl).origin;
-  const origin = target.origin === standIn ? standIn : target.origin === SLACK_HOOKS_ORIGIN ? SLACK_HOOKS_ORIGIN : null;
-  if (!origin) return;
-  await fetch(new URL(target.pathname + target.search, origin), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(5_000), redirect: 'error' }).catch(() => undefined);
+  const rest = `${target.pathname.replace(/^\/+/, '')}${target.search}`;
+  let url: string;
+  if (target.origin === 'https://hooks.slack.com') url = `https://hooks.slack.com/${rest}`;
+  else if (target.origin === new URL(config.slackApiUrl).origin) url = `${new URL(config.slackApiUrl).origin}/${rest}`;
+  else return;
+  await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(5_000), redirect: 'error' }).catch(() => undefined);
 }

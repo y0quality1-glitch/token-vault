@@ -96,6 +96,9 @@ describe('CodeQL findings (full scan on main)', () => {
     };
     expect(await called('https://hooks.slack.com/actions/T1/123/abc?x=1')).toEqual(['https://hooks.slack.com/actions/T1/123/abc?x=1']);
     expect(await called(`${new URL(config.slackApiUrl).origin}/response/1`)).toEqual([`${new URL(config.slackApiUrl).origin}/response/1`]);
+    // A path starting with // must not become a new host (new URL('//evil.test/x', origin) would).
+    expect(await called('https://hooks.slack.com//evil.test/x?y=1')).toEqual(['https://hooks.slack.com/evil.test/x?y=1']);
+    expect(await called('https://hooks.slack.com/%2F%2Fevil.test/x')).toEqual(['https://hooks.slack.com/%2F%2Fevil.test/x']);
     for (const refused of ['http://hooks.slack.com/actions/1', 'https://hooks.slack.com:8443/actions/1', 'https://hooks.slack.com.evil.test/a', 'https://evil.test/a', 'not a url', 'file:///etc/passwd']) {
       expect(await called(refused), refused).toEqual([]);
     }
