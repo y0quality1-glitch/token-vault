@@ -23,3 +23,20 @@ js/disabling-certificate-validation webhook/src/index.ts
 # throttle brokered traffic, not an attacker.
 js/missing-rate-limiting webhook/src/routes.ts
 js/missing-rate-limiting webhook/src/secret-routes.ts
+
+# Reviewed 2026-12-09, after the first full scan on main (pull requests report changed lines only).
+# HMAC request signing: sha256Hex digests a request body for the canonical string that is then
+# HMAC-signed. It is not password storage; a body that contains a client secret is digested, never kept.
+js/insufficient-password-hash webhook/src/security/signature.ts
+# signedJson sends JSON.stringify(...) as application/json with X-Content-Type-Options: nosniff; the
+# webhook serves no HTML, so a reflected value cannot run as script.
+js/reflected-xss webhook/src/routes.ts
+# Response filters: custom patterns are regular expressions that administrators write on purpose
+# (policy editors only, at most FILTER_LIMITS.MAX_PATTERNS of FILTER_LIMITS.MAX_PATTERN_LENGTH characters,
+# checked by responseFilterProblem). filterFingerprint loops over the JSON of such a validated filter.
+js/regex-injection shared/src/response-filter.ts
+js/loop-bound-injection shared/src/response-filter.ts
+# Python: check-manifests.py prints Kubernetes resource names and ports from rendered manifests (CI only);
+# the injector prints the names of the files it wrote, never their contents.
+py/clear-text-logging-sensitive-data deploy/k8s/check-manifests.py
+py/clear-text-logging-sensitive-data sdk-python/src/token_vault/inject.py

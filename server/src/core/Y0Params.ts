@@ -20,7 +20,8 @@ export class Pagination {
     p.pageNumber = Math.max(1, int(b.pageNumber, 1));
     p.pageSize = Math.min(PAGE_SIZE_MAX, Math.max(1, int(b.pageSize, PAGE_SIZE_DEFAULT)));
     p.search = typeof b.search === 'string' ? b.search.trim().slice(0, 100) : '';
-    for (const [k, v] of Object.entries(b)) if (typeof v === 'string' && v && !['pageNumber', 'pageSize', 'search'].includes(k)) p.filters[k] = v.slice(0, 200);
+    // fromEntries: request keys (even __proto__) become plain own properties, never the prototype.
+    p.filters = Object.fromEntries(Object.entries(b).flatMap(([k, v]) => (typeof v === 'string' && v && !['pageNumber', 'pageSize', 'search'].includes(k) ? [[k, v.slice(0, 200)]] : [])));
     return p;
   }
 }

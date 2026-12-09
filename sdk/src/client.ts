@@ -240,6 +240,13 @@ export type KeyResult = AgentKeyOperationResult;
 /** Text is encoded as UTF-8; bytes as they are. */
 const toBase64 = (v: string | Uint8Array) => Buffer.from(typeof v === 'string' ? Buffer.from(v, 'utf8') : v).toString('base64');
 
+/** The URL without trailing slashes (a loop: /\/+$/ takes quadratic time on many slashes). */
+function withoutTrailingSlashes(url: string): string {
+  let end = url.length;
+  while (end > 0 && url[end - 1] === '/') end--;
+  return url.slice(0, end);
+}
+
 export class TokenVault {
   readonly baseUrl: string;
   readonly #auth: AuthState;
@@ -269,7 +276,7 @@ export class TokenVault {
     } else {
       throw new AuthenticationError('A Token Vault agent API key (tvak_…) or delegation token (tvdt_…) is required: pass apiKey or set TOKEN_VAULT_API_KEY (or sign in as a workload: workloadToken, workloadTokenFile or TOKEN_VAULT_WORKLOAD_TOKEN_FILE)', { code: 'MISSING_API_KEY' });
     }
-    this.baseUrl = (options.baseUrl ?? process.env.TOKEN_VAULT_URL ?? 'http://localhost:4000').replace(/\/+$/, '');
+    this.baseUrl = withoutTrailingSlashes(options.baseUrl ?? process.env.TOKEN_VAULT_URL ?? 'http://localhost:4000');
     this.#timeoutMs = options.timeoutMs ?? 30_000;
     this.#organization = options.organization;
     this.#fetch = options.fetch ?? fetch;

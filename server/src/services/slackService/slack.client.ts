@@ -40,11 +40,21 @@ export const slack = {
   userEmail: async (token: string, user: string) => (await call<{ user: { profile?: { email?: string } } }>('users.info', token, { user })).user.profile?.email ?? null,
 };
 
+const SLACK_HOOKS_ORIGIN = 'https://hooks.slack.com';
+
 /** Replies through an interaction's response_url (replaces the message, or answers only the clicker). */
 export async function respond(responseUrl: string, body: Record<string, unknown>): Promise<void> {
-  // Only Slack's own hooks host (or the configured stand-in) is called with interaction replies.
-  const allowed = new URL(config.slackApiUrl).origin;
-  const target = new URL(responseUrl);
-  if (target.origin !== allowed && target.hostname !== 'hooks.slack.com') return;
-  await fetch(responseUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(5_000) }).catch(() => undefined);
+  // Only Slack's own hooks origin (https, default port) or the configured stand-in is called with
+  // interaction replies. The request goes to that fixed origin; only the path and query come from
+  // the payload, so no other host, scheme or port can be reached.
+  let target: URL;
+  try {
+    target = new URL(responseUrl);
+  } catch {
+    return;
+  }
+  const standIn = new URL(config.slackApiUrl).origin;
+  const origin = target.origin === standIn ? standIn : target.origin === SLACK_HOOKS_ORIGIN ? SLACK_HOOKS_ORIGIN : null;
+  if (!origin) return;
+  await fetch(new URL(target.pathname + target.search, origin), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(5_000), redirect: 'error' }).catch(() => undefined);
 }

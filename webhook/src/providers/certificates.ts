@@ -2,7 +2,7 @@ import 'reflect-metadata'; // @peculiar/x509 (tsyringe) needs it before it loads
 import * as x509 from '@peculiar/x509';
 import forge from 'node-forge';
 import { createPrivateKey, createPublicKey, randomBytes, webcrypto, X509Certificate, type KeyObject } from 'node:crypto';
-import type { CertificateInfo, CertificateKeyAlgorithm, SecretPayload } from '@token-vault/shared';
+import { pemBlocks, type CertificateInfo, type CertificateKeyAlgorithm, type SecretPayload } from '@token-vault/shared';
 
 /**
  * Certificates (Secret Management phase 6, spec 4.9.3 F), read by the customer webhook, which is
@@ -30,11 +30,10 @@ export class CertificateError extends Error {
 }
 
 const SAN_OID = '2.5.29.17';
-const PEM_CERTIFICATE = /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g;
 
 /** Every certificate in a PEM text, in order. */
 export function pemCertificates(text: unknown, field: string): X509Certificate[] {
-  const blocks = typeof text === 'string' ? (text.match(PEM_CERTIFICATE) ?? []) : [];
+  const blocks = typeof text === 'string' ? pemBlocks(text, 'CERTIFICATE') : [];
   return blocks.map((b, i) => {
     try {
       return new X509Certificate(b);
@@ -178,7 +177,7 @@ const toPem = (der: ArrayBuffer, label: string) => `-----BEGIN ${label}-----\n${
  * request a CA needs to renew it). The key is returned to be stored encrypted; it is never shown.
  */
 export async function renewalRequest(currentCertificatePem: string, algorithm: CertificateKeyAlgorithm): Promise<{ privateKey: string; csr: string; subject: string; subjectAltNames: string[] }> {
-  const current = new x509.X509Certificate(currentCertificatePem.match(PEM_CERTIFICATE)?.[0] ?? currentCertificatePem);
+  const current = new x509.X509Certificate(pemBlocks(currentCertificatePem, 'CERTIFICATE')[0] ?? currentCertificatePem);
   const alg = KEY_ALGORITHMS[algorithm];
   const keys = (await subtle.generateKey(alg, true, ['sign', 'verify'])) as CryptoKeyPair;
   const san = current.getExtension<x509.SubjectAlternativeNameExtension>(SAN_OID);
@@ -188,7 +187,7 @@ export async function renewalRequest(currentCertificatePem: string, algorithm: C
     signingAlgorithm: alg,
     extensions: san ? [new x509.SubjectAlternativeNameExtension(san.names.toJSON())] : [],
   });
-  const native = new X509Certificate(currentCertificatePem.match(PEM_CERTIFICATE)?.[0] ?? currentCertificatePem);
+  const native = new X509Certificate(pemBlocks(currentCertificatePem, 'CERTIFICATE')[0] ?? currentCertificatePem);
   return {
     privateKey: toPem(await subtle.exportKey('pkcs8', keys.privateKey), 'PRIVATE KEY'),
     csr: csr.toString('pem'),
