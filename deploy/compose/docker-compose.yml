@@ -108,6 +108,17 @@ services:
       CMS_CATALOG_URL: http://cms-api:4200/catalog/v1
       CMS_PUBLIC_KEY: ${CMS_PUBLIC_KEY}
       CONSOLE_PUBLIC_URL: ${CONSOLE_PUBLIC_URL:-http://localhost:8080}
+      # Audit anchors (H4b), all optional: see docs/DEPLOYMENT.md. Unset, anchors stay in the database and go to
+      # notification channels subscribed to "Audit anchor". AUDIT_ANCHOR_FILE needs a writable volume (the root is read-only).
+      AUDIT_ANCHOR_INTERVAL_MS: ${AUDIT_ANCHOR_INTERVAL_MS:-}
+      AUDIT_ANCHOR_KEY: ${AUDIT_ANCHOR_KEY:-}
+      AUDIT_ANCHOR_FILE: ${AUDIT_ANCHOR_FILE:-}
+      AUDIT_ANCHOR_S3_BUCKET: ${AUDIT_ANCHOR_S3_BUCKET:-}
+      AUDIT_ANCHOR_S3_PREFIX: ${AUDIT_ANCHOR_S3_PREFIX:-}
+      AUDIT_ANCHOR_S3_REGION: ${AUDIT_ANCHOR_S3_REGION:-}
+      AUDIT_ANCHOR_S3_ENDPOINT: ${AUDIT_ANCHOR_S3_ENDPOINT:-}
+      AUDIT_ANCHOR_S3_LOCK_MODE: ${AUDIT_ANCHOR_S3_LOCK_MODE:-}
+      AUDIT_ANCHOR_S3_RETENTION_DAYS: ${AUDIT_ANCHOR_S3_RETENTION_DAYS:-}
     depends_on: { postgres: { condition: service_healthy }, webhook: { condition: service_healthy }, cms-api: { condition: service_healthy } }
     healthcheck:
       <<: *http-health

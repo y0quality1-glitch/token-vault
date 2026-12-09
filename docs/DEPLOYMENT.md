@@ -276,6 +276,44 @@ Every table that holds an organization's data has a PostgreSQL row-level securit
 - **Start-up check:** the server logs whether RLS is enforced. With `DATABASE_MIGRATION_URL` unset, one role does both: as the owner, RLS still applies (it is forced) but the role could turn it off, and the server warns. As a superuser or with BYPASSRLS, RLS doesn't apply at all, and in production the server refuses to start unless `ALLOW_DATABASE_RLS_BYPASS=true`.
 - **Pooling:** the organization is set per transaction (`set_config(…, true)`), so PgBouncer in transaction mode works.
 
+## Audit anchoring
+
+The audit chains catch an edited or forged record by themselves, but not the deletion of the newest records: what is left still links up. So the control plane signs the head of each chain (hardening H4b) and keeps that anchor where someone with database access can't reach it. **Verify integrity** then compares the chain with every anchor it can read.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `AUDIT_ANCHOR_INTERVAL_MS` | `3600000` (1 hour) | How often chains that grew are anchored; `0` turns the job off. Records written since the latest anchor aren't covered yet, so this is the window an attacker has. |
+| `AUDIT_ANCHOR_KEY` | derived from `AUDIT_SIGNING_KEY` | Seed (32+ random characters) of the Ed25519 key that signs anchors. Set it to keep it apart from the audit key. Changing it makes older anchors fail as forged, so keep it stable. The public key is at `GET /.well-known/token-vault-audit-anchor-key`. |
+| `AUDIT_ANCHOR_FILE` | unset | Append-only file, one JSON anchor per line. Put it on storage the database's administrators can't write: a separate volume, a log shipper's input, `chattr +a`. |
+| `AUDIT_ANCHOR_S3_BUCKET` | unset | S3 bucket with Object Lock; one object per anchor, under `AUDIT_ANCHOR_S3_PREFIX` (`token-vault/audit-anchors/`). |
+| `AUDIT_ANCHOR_S3_REGION` | `AWS_REGION` | The bucket's region. |
+| `AUDIT_ANCHOR_S3_LOCK_MODE` | `COMPLIANCE` | `COMPLIANCE`: nobody, the account root included, can delete or shorten an anchor before its retention ends. `GOVERNANCE`: people with `s3:BypassGovernanceRetention` can. |
+| `AUDIT_ANCHOR_S3_RETENTION_DAYS` | `400` | How long each anchor is locked (1 to 36500). Keep it longer than you keep audit records. |
+| `AUDIT_ANCHOR_S3_ENDPOINT` | unset | Another S3 endpoint (a VPC endpoint, MinIO, LocalStack); path-style addressing. |
+
+Anchors always go to the database (`audit_anchors`, which the app role can't delete or change) and to notification channels subscribed to **Audit anchor** (email, Slack, signed webhook), whatever else is set. Those copies are useful for **Check an anchor**, which takes one pasted anchor.
+
+**S3 bucket.** Create it with Object Lock (which turns on versioning); you can't add it to an existing bucket without AWS support. The server warns at start-up if the bucket has no Object Lock. It needs only:
+
+```json
+{
+  "Effect": "Allow",
+  "Action": ["s3:PutObject", "s3:PutObjectRetention", "s3:GetObject", "s3:ListBucket", "s3:GetBucketObjectLockConfiguration"],
+  "Resource": ["arn:aws:s3:::example-token-vault-audit-anchors", "arn:aws:s3:::example-token-vault-audit-anchors/*"]
+}
+```
+
+No `s3:DeleteObject`, no `s3:BypassGovernanceRetention`. Credentials come from the AWS default chain: IRSA or EKS Pod Identity in Kubernetes, `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` in a compose override file. In Kubernetes, also allow the server egress on 443 to S3 in your overlay: the base network policy allows none.
+
+**Resets.** The demo reset and `SEED_MODE=reset` replace the audit history on purpose. They publish a signed reset marker to the file and S3, and anchors there from before it are ignored. Expect no false alarms after a reset. A marker someone signs without the anchor key is ignored.
+
+**When verification fails.**
+- *Newest records deleted:* an anchor vouches for a record beyond the chain's end.
+- *Replaced after anchoring:* the chain has a different record at an anchored position.
+- *Forged anchor:* an anchor's signature fails. Check that `AUDIT_ANCHOR_KEY` hasn't changed.
+
+While a chain doesn't match its last anchor, the job won't anchor it again, and it logs `[anchor] … no longer matches its anchor`. Treat that as an incident: compare with a backup, and keep the anchors.
+
 ## Staging checklist
 
 - **TLS** at the ingress or load balancer, with `CONSOLE_PUBLIC_URL` set to the console's https URL (OAuth redirects use it).
@@ -283,6 +321,7 @@ Every table that holds an organization's data has a PostgreSQL row-level securit
 - **Client addresses:** behind a load balancer or ingress, set `TRUST_PROXY` on the control plane (`1` for one proxy hop, or the proxies' subnets). Otherwise rate limits and the audit log see the balancer's address, and one busy client can hit the shared limit for everyone.
 - **Dual control:** turn it on under **Settings → Security** for production reveals, production grants, workload identities, policy changes, admin roles and security settings. It needs at least two members who can approve (Owner or Security Admin).
 - **Control-plane decisions** required on every webhook (`CONTROL_PLANE_DECISION_KEYS`, see above), with `WEBHOOK_DECISION_KEY` kept apart from the control plane's other secrets.
+- **Audit anchors** to S3 with Object Lock in COMPLIANCE mode (`AUDIT_ANCHOR_S3_BUCKET`, see above), and a notification channel subscribed to **Audit anchor** outside the operators' reach.
 - **Databases:** managed PostgreSQL, one database and role per service; for the control plane, an app role and the owner (`DATABASE_URL`, `DATABASE_MIGRATION_URL`, see above), with the start-up log saying row-level security is enforced. Give the webhook its own server, in the customer's environment. Keep backups of the webhook's database together with its `VAULT_ENCRYPTION_KEY`: one is useless without the other.
 - **Secrets** come from your secrets manager (`overlays/external-secrets`). Rotate them with the documented steps in the README (*Rotating keys*), which need no downtime.
 - **CMS:** set `CMS_ADMIN_DIRECT_PUBLISH=false` to require two people per publication. The Kubernetes base already does.

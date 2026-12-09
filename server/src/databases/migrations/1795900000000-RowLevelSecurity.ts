@@ -45,15 +45,18 @@ export const RLS_TABLES = [
 
 const allowed = (column: string) => `current_setting('tv.system', true) <> '' OR ${column} = current_setting('tv.org_id', true)`;
 
+/** The organization policy on one table (later migrations use it for their new tables). */
+export async function protectTable(qr: QueryRunner, table: string, column = 'organization_id'): Promise<void> {
+  await qr.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
+  await qr.query(`ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`);
+  await qr.query(`CREATE POLICY tv_organization ON ${table} USING (${allowed(column)}) WITH CHECK (${allowed(column)})`);
+}
+
 export class RowLevelSecurity1795900000000 implements MigrationInterface {
   name = 'RowLevelSecurity1795900000000';
 
   async up(qr: QueryRunner): Promise<void> {
-    for (const [table, column] of [...RLS_TABLES.map((t) => [t, 'organization_id']), ['organizations', 'id']]) {
-      await qr.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
-      await qr.query(`ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`);
-      await qr.query(`CREATE POLICY tv_organization ON ${table} USING (${allowed(column)}) WITH CHECK (${allowed(column)})`);
-    }
+    for (const [table, column] of [...RLS_TABLES.map((t) => [t, 'organization_id']), ['organizations', 'id']]) await protectTable(qr, table!, column);
   }
 
   async down(qr: QueryRunner): Promise<void> {

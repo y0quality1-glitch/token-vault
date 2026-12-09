@@ -938,7 +938,45 @@ export interface AgentApprovalBody {
 }
 
 // ---------------------------------------------------------------- Audit integrity
-export type IntegrityProblemKind = 'hash_mismatch' | 'mac_invalid' | 'broken_link' | 'sequence_gap';
+/**
+ * truncated: the chain ends before a record an anchor vouched for (the newest records were deleted);
+ * anchor_mismatch: the record at an anchored position is not the one that was anchored;
+ * anchor_invalid: an anchor's signature does not verify (it was forged or changed).
+ */
+export type IntegrityProblemKind = 'hash_mismatch' | 'mac_invalid' | 'broken_link' | 'sequence_gap' | 'truncated' | 'anchor_mismatch' | 'anchor_invalid';
+
+export type AuditChainTable = 'audit_events' | 'access_requests';
+
+/**
+ * Hardening H4b: a signed statement of an audit chain's head at a moment, published outside the
+ * database (append-only file, S3 with Object Lock, notification channels). Deleting the newest audit
+ * records leaves a chain that verifies on its own; against an anchor it does not.
+ * `sig`: Ed25519 over the canonical JSON of every other field (sorted keys), base64url. The public
+ * key is at GET /.well-known/token-vault-audit-anchor-key.
+ */
+export interface AuditAnchor {
+  v: 1;
+  type: 'token-vault.audit-anchor';
+  org: string;
+  table: AuditChainTable;
+  seq: number;
+  hash: string;
+  at: ISODate;
+  kid: string;
+  sig: string;
+}
+
+/** Where the newest anchor a verification used came from. */
+export type AnchorSource = 'database' | 'file' | 's3' | 'provided';
+
+export interface AnchorCheck {
+  seq: number;
+  hash: string;
+  at: ISODate;
+  source: AnchorSource;
+  /** Anchors that were checked (every one in the database, plus outside copies beyond the chain's head). */
+  checked: number;
+}
 
 export interface ChainVerification {
   table: 'audit_events' | 'access_requests';
@@ -950,6 +988,10 @@ export interface ChainVerification {
   headSeq: number | null;
   headHash: string | null;
   problems: { seq: number | null; id: string; kind: IntegrityProblemKind; detail: string }[];
+  /** The newest anchor the chain was checked against (H4b); null when none exists yet. */
+  anchor: AnchorCheck | null;
+  /** Outside copies that could not be read this time (the chain was checked without them). */
+  anchorSourcesUnavailable: AnchorSource[];
 }
 
 export interface IntegrityReport {

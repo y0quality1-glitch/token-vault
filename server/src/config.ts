@@ -68,6 +68,21 @@ if (databaseMigrationUrl && !/^postgres(ql)?:\/\//.test(databaseMigrationUrl)) {
   console.error('[api] DATABASE_MIGRATION_URL must be a postgres:// URL (the role that owns the tables), or unset.');
   process.exit(1);
 }
+// Hardening H4b: where audit anchors are published outside the database.
+if (process.env.AUDIT_ANCHOR_KEY && process.env.AUDIT_ANCHOR_KEY.length < 32) {
+  console.error('[api] AUDIT_ANCHOR_KEY is too short: use 32+ random characters, or unset it to derive the key from AUDIT_SIGNING_KEY.');
+  process.exit(1);
+}
+const auditAnchorS3LockMode = (process.env.AUDIT_ANCHOR_S3_LOCK_MODE || 'COMPLIANCE').toUpperCase();
+if (!['COMPLIANCE', 'GOVERNANCE'].includes(auditAnchorS3LockMode)) {
+  console.error('[api] AUDIT_ANCHOR_S3_LOCK_MODE must be COMPLIANCE (default: nobody can delete an anchor before its retention ends) or GOVERNANCE.');
+  process.exit(1);
+}
+const auditAnchorS3RetentionDays = Number(process.env.AUDIT_ANCHOR_S3_RETENTION_DAYS || 400);
+if (!Number.isInteger(auditAnchorS3RetentionDays) || auditAnchorS3RetentionDays < 1 || auditAnchorS3RetentionDays > 36_500) {
+  console.error('[api] AUDIT_ANCHOR_S3_RETENTION_DAYS must be a whole number of days, 1 to 36500 (default 400).');
+  process.exit(1);
+}
 const databaseSsl = (process.env.DATABASE_SSL ?? 'off').toLowerCase();
 if (!['off', 'require'].includes(databaseSsl)) {
   console.error('[api] DATABASE_SSL must be "off" (default) or "require" (TLS with certificate validation).');
@@ -206,4 +221,23 @@ export const config = {
    * export needs secret:export, another member's approval, and a passphrase that encrypts the file.
    */
   secretExportEnabled: process.env.SECRET_EXPORT_ENABLED === 'true',
+  /**
+   * Audit anchors (hardening H4b): the head of every audit chain, signed and published outside the
+   * database, so deleting the newest records is detected. How often (default 1 h; 0 = never; a new
+   * anchor only when a chain grew), and the Ed25519 key's seed (unset: derived from AUDIT_SIGNING_KEY).
+   */
+  auditAnchorIntervalMs: Number(process.env.AUDIT_ANCHOR_INTERVAL_MS || 3_600_000),
+  auditAnchorKey: process.env.AUDIT_ANCHOR_KEY ?? '',
+  /** Append-only file: one JSON anchor per line (a mounted log volume, or a single host). */
+  auditAnchorFile: process.env.AUDIT_ANCHOR_FILE ?? '',
+  /** S3 bucket with Object Lock: one object per anchor, locked for the retention period. Credentials: the AWS default chain. */
+  auditAnchorS3: {
+    bucket: process.env.AUDIT_ANCHOR_S3_BUCKET ?? '',
+    prefix: process.env.AUDIT_ANCHOR_S3_PREFIX || 'token-vault/audit-anchors/',
+    region: process.env.AUDIT_ANCHOR_S3_REGION || process.env.AWS_REGION || '',
+    /** Another endpoint (LocalStack, MinIO, a VPC endpoint); path-style addressing. */
+    endpoint: process.env.AUDIT_ANCHOR_S3_ENDPOINT ?? '',
+    lockMode: auditAnchorS3LockMode as 'COMPLIANCE' | 'GOVERNANCE',
+    retentionDays: auditAnchorS3RetentionDays,
+  },
 };

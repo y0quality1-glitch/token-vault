@@ -12,12 +12,14 @@ import { catalogSync } from './services/providerService/registry';
 import { secretTypeSync } from './services/secretTypeService/registry';
 import { startSecretLifecycle } from './services/secretService/secretLifecycle.job';
 import { startNotificationDelivery } from './services/notificationService/notificationService.service';
+import { publishAuditResets, startAuditAnchoring } from './services/auditService/anchoring';
 
 async function main() {
   await runMigrations();
   if (config.seedMode === 'reset') {
     console.warn('[api] SEED_MODE=reset: wiping control-plane data and reseeding demo state');
     await resetDatabase();
+    await publishAuditResets(); // outside anchors from before the reset stop counting (H4b)
   } else if (await seedIfEmpty()) {
     console.log('[api] empty database: seeded demo data');
   }
@@ -38,6 +40,7 @@ async function main() {
   const credentialChecks = startCredentialChecks();
   const secretLifecycle = startSecretLifecycle();
   const notifications = startNotificationDelivery();
+  const anchoring = startAuditAnchoring();
 
   const shutdown = (signal: string) => {
     console.log(`[api] ${signal} received, shutting down`);
@@ -45,6 +48,7 @@ async function main() {
     if (credentialChecks) clearInterval(credentialChecks);
     if (secretLifecycle) clearInterval(secretLifecycle);
     if (notifications) clearInterval(notifications);
+    if (anchoring) clearInterval(anchoring);
     server.close(() => void closeDatabase().finally(() => process.exit(0)));
     setTimeout(() => process.exit(1), 5000).unref();
   };

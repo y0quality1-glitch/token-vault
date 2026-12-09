@@ -1,6 +1,6 @@
 # Security: threat model and hardening plan
 
-Status: assessment of the code on `main` (Secret Management phases 1–8), and a hardening phase in progress: **H1a** (two-step sign-in with authenticator apps, step-up, sessions, throttling), **H1b passkeys** and **H2** (decisions the webhook checks), **H3** (dual control and shared rate limits) and the CI part of **H5** are done; **H4a** (row-level security and separate database roles) is in review; SSO, H4b (audit anchoring) and H4c (alerts) are not started.
+Status: assessment of the code on `main` (Secret Management phases 1–8), and a hardening phase in progress: **H1a** (two-step sign-in with authenticator apps, step-up, sessions, throttling), **H1b passkeys** and **H2** (decisions the webhook checks), **H3** (dual control and shared rate limits), **H4a** (row-level security and separate database roles) and the CI part of **H5** are done; **H4b** (audit anchoring) is in review; SSO and H4c (alerts) are not started.
 
 ## Summary
 
@@ -79,7 +79,7 @@ The most important boundary is the one between the control plane and the webhook
 | | Collusion: a Developer creates an agent and a Security Admin grants it secrets | Separate roles; grants audited | No second-person rule on grants to production secrets (G6) |
 | | Approving their own agent's requests | Blocked: the agent's owner can't approve | — |
 | | Exporting everything | Export needs another member's approval, a passphrase, and rate limits | — |
-| | Tampering with the audit trail | Append-only triggers; hash chain + HMAC; Verify integrity | Removing the newest records is detectable only against an external copy of the chain head (G5) |
+| | Tampering with the audit trail | Append-only triggers; hash chain + HMAC; Verify integrity; signed anchors of each chain head kept outside the database (H4b) | Records written since the latest anchor can still be removed unnoticed; an attacker with the anchor key can sign false anchors |
 | **Compromised CI pipeline** | Uses the pipeline's access | Workload identity narrowed by repository, branch and environment; short sessions | Depends on narrow bindings (see CI_CD.md) |
 | **Cross-tenant** | Another organization's data | Every query filters by organization; PostgreSQL row-level security limits every query to the request's organization (H4a); the webhook checks `org_id` per record | The few deliberate cross-organization lookups (credential and sign-in lookups) run as "system"; RLS guards against application bugs, not against code that sets the scope itself |
 | **Supply chain** | Malicious npm dependency | Lock file; few runtime dependencies in the webhook; CI audits dependencies, registry signatures, code, history and images (H5) | Audits catch known vulnerabilities only, not a new malicious release |
@@ -109,7 +109,7 @@ The most important boundary is the one between the control plane and the webhook
 | G4 | Rate limits are in memory, per process; most endpoints have none; no password policy. *Now: database-backed limits shared across instances, and a password policy (H1a, H3)* | Medium | High | **2** |
 | G6 | One Owner or Vault Admin can reveal any value or grant access alone. *Now: dual control, per organization (H3)* | High | Low | **2** |
 | G3 | Organization isolation only in application code. *Now: row-level security in PostgreSQL, enforced for the app's role (H4a)* | High | Low | **3** |
-| G5 | Audit chain head not anchored outside the database | Medium | Low | **3** |
+| G5 | Audit chain head not anchored outside the database. *Now: the head of each chain is signed and published to an append-only file, S3 with Object Lock and notification channels, and verification checks it (H4b)* | Medium | Low | **3** |
 | G7 | No alerts on unusual access (bursts, new source addresses, off-hours) | Medium | Medium | **3** |
 | G8 | No dependency, code, secret or container scanning; no external penetration test. *Now: the scanning runs in CI and blocks on high findings (H5); the penetration test remains* | Unknown | — | **1** (before production) |
 
@@ -155,6 +155,13 @@ Five steps. Each ends like the earlier phases: tests at every level, documentati
   - **Roles:** the server connects as a role that doesn't own the tables (`DATABASE_URL`). Migrations and the demo reset use the owner (`DATABASE_MIGRATION_URL`). The app role can read and write rows, only append to `audit_events` and `access_requests`, and has no TRUNCATE, no DDL and no access to the migrations table. At start-up the server reports whether RLS is enforced; in production it refuses to start as a superuser or a role with BYPASSRLS (`ALLOW_DATABASE_RLS_BYPASS=true` overrides).
   - **Limit:** the settings are ordinary session variables. They protect against a query that forgets its organization filter, not against code that runs on the app's connection and sets them itself (for example after SQL injection). The append-only grants hold even then.
 - **Audit anchoring:** the audit chain head is signed and published periodically (to object storage with object lock, or a notification channel), and verification compares against it.
+
+  *Status: built (H4b).*
+  - **Anchor:** a statement of one chain's head (organization, chain, record number, hash, time), signed with Ed25519. The key is derived from `AUDIT_ANCHOR_KEY` (or `AUDIT_SIGNING_KEY`); the public key is at `GET /.well-known/token-vault-audit-anchor-key`, so anyone can check an anchor and holding it forges nothing.
+  - **Job:** every hour by default (`AUDIT_ANCHOR_INTERVAL_MS`), each chain that grew is anchored once, even with several instances. The anchor is kept in the database (`audit_anchors`, which the app role can't delete or change) and published to every destination configured: an append-only file (`AUDIT_ANCHOR_FILE`), an S3 bucket with Object Lock (`AUDIT_ANCHOR_S3_BUCKET`, COMPLIANCE mode for 400 days by default), and notification channels subscribed to "Audit anchor". A failed upload is retried on the next run. If a chain no longer holds what its last anchor vouches for, the job refuses to anchor it and logs a warning, so deleting records and letting the chain regrow can't hide the deletion.
+  - **Verification:** **Verify integrity** checks each chain against every anchor in the database and the copies in the file and in S3. An anchor beyond the chain's end means the newest records were deleted; a different hash at the anchored record means the chain was replaced; a bad signature means a forged anchor. A destination that can't be read is reported, and the check goes on without it. **Check an anchor** takes one pasted anchor (a file line, an S3 object, a notification), for when the database's own anchors may have been removed too.
+  - **Resets:** the demo reset and `SEED_MODE=reset` replace the audit history on purpose. They publish a signed reset marker to the file and S3; anchors there from before it are ignored. Someone with database access alone can't sign one.
+  - **Limits:** records written after the latest anchor are not covered until the next one. Someone holding the anchor key (or `AUDIT_SIGNING_KEY` when no separate key is set) can sign anchors and reset markers. The file is only as append-only as its storage; S3 in COMPLIANCE mode can't be shortened or deleted by anyone, the account root included, until the retention ends.
 - **Alerts:** rules on the audit stream:
   - an agent reading many secrets in a short time;
   - a first-time source address;
@@ -163,7 +170,7 @@ Five steps. Each ends like the earlier phases: tests at every level, documentati
   - emergency-stop candidates.
 
   Alerts go through the existing notification channels (email, Slack, signed webhook), and audit events can be exported to a SIEM.
-- **Done when:** a query that forgets the organization filter returns nothing under RLS (test); deleting the newest audit records is detected against the anchor; an alert fires in e2e.
+- **Done when:** a query that forgets the organization filter returns nothing under RLS (test, done); deleting the newest audit records is detected against the anchor (test and e2e, done); an alert fires in e2e.
 
 ### H5. Verification before production (G8)
 
