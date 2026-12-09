@@ -11,6 +11,26 @@ updates:
     groups:
       npm-minor-and-patch:
         update-types: [minor, patch]
+    # The console and CMS UI stack moves together: React 19 needs react-dom 19, @vitejs/plugin-react 5+
+    # needs Vite 7+, tailwind-merge 3 needs Tailwind CSS 4. A major bump of one alone breaks the build or,
+    # for tailwind-merge, merges classes wrongly without an error. These majors are a planned upgrade.
+    ignore:
+      - dependency-name: react
+        update-types: [version-update:semver-major]
+      - dependency-name: react-dom
+        update-types: [version-update:semver-major]
+      - dependency-name: '@types/react'
+        update-types: [version-update:semver-major]
+      - dependency-name: '@types/react-dom'
+        update-types: [version-update:semver-major]
+      - dependency-name: vite
+        update-types: [version-update:semver-major]
+      - dependency-name: '@vitejs/plugin-react'
+        update-types: [version-update:semver-major]
+      - dependency-name: tailwindcss
+        update-types: [version-update:semver-major]
+      - dependency-name: tailwind-merge
+        update-types: [version-update:semver-major]
   - package-ecosystem: github-actions
     directory: /
     schedule:
