@@ -316,6 +316,9 @@ token-vault/
 | `SMTP_URL` / `SMTP_FROM` | Email for secret notifications: an `smtp://` or `smtps://` URL (credentials in the URL) and the sender. Unset: email channels fail with "Email is not configured" |
 | `WORKLOAD_JWKS_ALLOWED_HOSTS` | Hosts the control plane may fetch a workload identity's JWKS from, comma-separated (`*.suffix` allowed). Default: GitHub Actions, GitLab, EKS (`*.amazonaws.com`), GKE, Google, AKS and Microsoft Entra. Empty: only pasted keys. Private and loopback addresses are refused unless `WORKLOAD_JWKS_ALLOW_PRIVATE=true` (development and tests only) |
 | `WORKLOAD_LOGIN_RATE_PER_MINUTE` | Workload sign-ins accepted per source address and minute (default 60) |
+| `ADMIN_RATE_LIMIT_PER_MINUTE` | Admin API requests per source address and minute (default 1200; `0` turns it off). Counted in the database, so the limit holds across instances. Over the limit: 429 `RATE_LIMITED` with `Retry-After` |
+| `AGENT_AUTH_FAILURES_PER_MINUTE` | Failed agent authentications per source address and minute before that address is refused (default 30; `0` turns it off). Shared across instances |
+| `TRUST_PROXY` | Which proxies may set `X-Forwarded-For`: a number of hops (`1` behind one load balancer) or addresses and subnets, comma-separated (default `loopback`). Rate limits and the audit log use the client address this yields; behind a load balancer, leave it unset and every client shares the balancer's address |
 | `CMS_CATALOG_URL` | Provider CMS catalog (`http://localhost:4200/catalog/v1`). Optional: without it only the bundled definitions are used |
 | `CMS_PUBLIC_KEY` / `CMS_PUBLIC_KEY_FILE` | Pinned Ed25519 public key(s) of the CMS (PEM; `\n` escapes allowed; several concatenated during a key rotation). Required with `CMS_CATALOG_URL`; written by `npm run setup` |
 | `CMS_POLL_INTERVAL_MS` | Catalog polling interval (default 30000) |

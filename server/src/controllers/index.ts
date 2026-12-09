@@ -29,6 +29,7 @@ import { SessionController } from './sessionController/sessionController.control
 import { SlackSettingsController } from './slackSettingsController/slackSettingsController.controller';
 import { UserIssuerController } from './userIssuerController/userIssuerController.controller';
 import { WorkloadIdentityController } from './workloadIdentityController/workloadIdentityController.controller';
+import { AdminApprovalController } from './adminApprovalController/adminApprovalController.controller';
 import { WebhookController } from './webhookController/webhookController.controller';
 
 /** Admin API controllers, mounted under PATH (/api/v1). Register new modules here and in APP_ROUTES. */
@@ -57,6 +58,7 @@ export const adminControllers = (): BaseController[] => [
   new PolicyController(),
   new UserIssuerController(),
   new WorkloadIdentityController(),
+  new AdminApprovalController(),
   new DelegationController(),
   new SessionController(),
   new SlackSettingsController(),

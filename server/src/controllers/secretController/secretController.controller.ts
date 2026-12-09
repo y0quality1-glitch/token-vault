@@ -1,3 +1,4 @@
+import { dualControl, revealsProduction } from '../../middlewares/dual-control.middleware';
 import type { NextFunction, Request, Response } from 'express';
 import { PERMISSIONS } from '@token-vault/shared';
 import { APP_ROUTES } from '../../core/AppRoutes';
@@ -64,7 +65,7 @@ export class SecretController extends BaseController {
     this.route('post', '/import', [requirePermission(P.SECRET_CREATE)], (req) => this.importer.import(orgCtx(req), importRequest(req.body)));
     this.route('post', '/getRotations', [requirePermission(P.SECRET_READ_METADATA)], (req) => this.service.rotations(orgCtx(req).org.id, req.body ?? {}));
     // secret:retrieve is checked by the service, so refusals are audited as secret.access_denied.
-    this.route('post', '/retrieve', [requirePermission(P.SECRET_READ_METADATA), requireRecentMfa, validationMiddleware(RetrieveSecretDto)], (req) => this.service.retrieve(orgCtx(req), req.body as RetrieveSecretDto));
+    this.route('post', '/retrieve', [requirePermission(P.SECRET_READ_METADATA), requireRecentMfa, validationMiddleware(RetrieveSecretDto), dualControl('reveal_production', revealsProduction)], (req) => this.service.retrieve(orgCtx(req), req.body as RetrieveSecretDto));
     this.route('post', '/rollback', [requirePermission(P.SECRET_MANAGE_VERSIONS), validationMiddleware(SecretVersionDto)], (req) => this.service.rollback(orgCtx(req), req.body as SecretVersionDto));
     this.route('post', '/destroyVersion', [requirePermission(P.SECRET_MANAGE_VERSIONS), validationMiddleware(SecretVersionDto)], (req) => this.service.destroyVersion(orgCtx(req), req.body as SecretVersionDto));
     this.route('post', '/activate', [requirePermission(P.SECRET_UPDATE_METADATA), validationMiddleware(SecretLifecycleDto)], (req) => this.service.activate(orgCtx(req), req.body as SecretLifecycleDto));

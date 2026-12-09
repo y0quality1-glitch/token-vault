@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { In, IsNull, MoreThan } from 'typeorm';
 import { WORKLOAD_LIMITS, WORKLOAD_SESSION_PREFIX, bindingMatches, workloadBindingProblem, type WorkloadBinding, type WorkloadIdentity, type WorkloadIdentityKind, type WorkloadLoginResult } from '@token-vault/shared';
 import { config } from '../../config';
+import { hit } from '../../lib/rate-limit';
 import { db, transaction } from '../../databases/client';
 import { AgentEntity, WorkloadIdentityEntity, WorkloadSessionEntity } from '../../entities';
 import { hashSecret, verifySecret } from '../../lib/crypto';
@@ -85,21 +86,6 @@ export async function resolveWorkloadSession(token: string): Promise<AgentRecord
   const s = await db.findOneBy(WorkloadSessionEntity, { keyId: parsed.keyId });
   if (!s || s.revokedAt || Date.parse(s.expiresAt) <= Date.now() || !verifySecret(token, s.credentialHash)) return null;
   return agentRepo.getAgent(s.organizationId, s.agentId);
-}
-
-// ---------------------------------------------------------------- login rate limit (per source address)
-
-const attempts = new Map<string, { count: number; windowStart: number }>();
-function rateLimited(ip: string): boolean {
-  const t = Date.now();
-  const a = attempts.get(ip);
-  if (!a || t - a.windowStart >= 60_000) {
-    attempts.set(ip, { count: 1, windowStart: t });
-    if (attempts.size > 10_000) for (const [k, v] of attempts) if (t - v.windowStart >= 60_000) attempts.delete(k);
-    return false;
-  }
-  a.count += 1;
-  return a.count > config.workloadLoginRatePerMinute;
 }
 
 export default class WorkloadIdentityService {
@@ -276,7 +262,8 @@ export default class WorkloadIdentityService {
 
   /** POST /agent/v1/auth/workload. */
   async login(input: { body: unknown; sourceIp: string }): Promise<WorkloadLoginResult> {
-    if (rateLimited(input.sourceIp)) throw new WorkloadLoginError(429, 'RATE_LIMITED', 'Too many workload logins from this address; wait a minute');
+    // Shared across instances (hardening H3).
+    if (!(await hit(`workload:ip:${input.sourceIp}`, config.workloadLoginRatePerMinute)).allowed) throw new WorkloadLoginError(429, 'RATE_LIMITED', 'Too many workload logins from this address; wait a minute');
     const b = (input.body && typeof input.body === 'object' ? input.body : {}) as Record<string, unknown>;
     const token = typeof b.token === 'string' ? b.token.trim() : '';
     const identityId = typeof b.identity_id === 'string' ? b.identity_id : '';

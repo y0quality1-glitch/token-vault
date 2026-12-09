@@ -1,5 +1,5 @@
 import { BaseEntity, Column, Entity, PrimaryColumn } from 'typeorm';
-import type { Environment, MfaRequirement } from '@token-vault/shared';
+import type { DualControlKind, Environment, MfaRequirement } from '@token-vault/shared';
 import { tsColumn } from './columns';
 
 /** Table `organizations` (see the baseline migration for constraints, indexes and triggers). */
@@ -42,4 +42,8 @@ export class OrganizationEntity extends BaseEntity {
 
   @Column({ name: 'session_idle_minutes', type: 'integer', default: 30 })
   sessionIdleMinutes!: number;
+
+  /** Hardening H3: admin actions that need a second person's approval. */
+  @Column({ name: 'dual_control', type: 'jsonb', default: () => "'[]'::jsonb" })
+  dualControl!: DualControlKind[];
 }

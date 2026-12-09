@@ -24,6 +24,7 @@ export enum APP_ROUTES {
   POLICY = '/policy',
   USER_ISSUER = '/userIssuer',
   WORKLOAD_IDENTITY = '/workloadIdentity',
+  ADMIN_APPROVAL = '/adminApproval',
   DELEGATION = '/delegation',
   SESSION = '/session',
   SLACK_SETTINGS = '/slackSettings',

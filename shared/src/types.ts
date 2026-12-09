@@ -22,6 +22,42 @@ export interface Organization {
   mfaRequirement?: MfaRequirement;
   /** Console sessions end after this many minutes without activity. */
   sessionIdleMinutes?: number;
+  /** Sensitive admin actions that need a second person's approval (hardening H3). */
+  dualControl?: DualControlKind[];
+}
+
+/**
+ * Admin actions an organization can put under dual control (hardening H3): the requester's action
+ * waits until another member with `grant:approve` approves that exact request; it then runs once.
+ */
+export const DUAL_CONTROL_KINDS = [
+  { kind: 'reveal_production', label: 'Revealing the value of a production secret' },
+  { kind: 'grant_production', label: 'Granting an agent access to production secrets' },
+  { kind: 'workload_identity', label: 'Adding, changing or removing a workload identity' },
+  { kind: 'weaken_policy', label: 'Disabling, deleting or weakening a deny or approval policy' },
+  { kind: 'admin_roles', label: 'Giving someone an administrative role' },
+  { kind: 'security_settings', label: 'Relaxing sign-in rules or dual control itself' },
+] as const;
+export type DualControlKind = (typeof DUAL_CONTROL_KINDS)[number]['kind'];
+
+export type AdminApprovalStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'USED' | 'CANCELLED' | 'EXPIRED';
+
+/** A held admin action (Settings → Admin approvals). The request body never contains secret values. */
+export interface AdminApproval {
+  id: string;
+  kind: DualControlKind;
+  method: string;
+  path: string;
+  body: unknown;
+  summary: string;
+  status: AdminApprovalStatus;
+  requestedBy: { id: string; name: string };
+  requestedAt: ISODate;
+  expiresAt: ISODate;
+  decidedBy: { id: string; name: string } | null;
+  decidedAt: ISODate | null;
+  note: string;
+  usedAt: ISODate | null;
 }
 
 export type MfaRequirement = 'off' | 'admins' | 'all';
