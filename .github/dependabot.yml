@@ -31,6 +31,11 @@ updates:
         update-types: [version-update:semver-major]
       - dependency-name: tailwind-merge
         update-types: [version-update:semver-major]
+      # mysql2 3.26 no longer fetches the server's RSA key over a non-TLS connection (a network
+      # attacker could substitute it), so the MySQL engine's first login after a server restart
+      # fails without TLS. Held at 3.24.x until the engine supports a pinned key (serverPublicKey).
+      - dependency-name: mysql2
+        versions: ['>=3.26.0']
   - package-ecosystem: github-actions
     directory: /
     schedule:
