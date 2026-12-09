@@ -40,3 +40,8 @@ js/loop-bound-injection shared/src/response-filter.ts
 # the injector prints the names of the files it wrote, never their contents.
 py/clear-text-logging-sensitive-data deploy/k8s/check-manifests.py
 py/clear-text-logging-sensitive-data sdk-python/src/token_vault/inject.py
+# Slack interaction replies: the URL is https://hooks.slack.com/ or the configured SLACK_API_URL origin
+# plus "/", joined as text with the path of response_url (scheme, host and port never come from the
+# payload; a "//host" path is tested). response_url is read only after Slack's signature over the raw
+# request verifies (handleInteraction). CodeQL can't treat the configured origin as a constant prefix.
+js/request-forgery server/src/services/slackService/slack.client.ts

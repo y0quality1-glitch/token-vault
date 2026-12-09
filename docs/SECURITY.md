@@ -205,7 +205,7 @@ The **Security** workflow (`.github/workflows/security.yml`) runs on every pull 
 2. If no fix exists and the finding doesn't apply to Token Vault, record it with the reason and a review date: an exception in `.trivyignore` for an image finding, an inline `gitleaks:allow` comment or a fingerprint in `.gitleaksignore` for a test value, or a `<rule-id> <file>` line in `.github/codeql/accepted-findings.txt` for a CodeQL finding.
 3. Never weaken a gate to get a pull request through.
 
-**Full scans:** a green pull request doesn't prove the whole codebase passes, because its scan covers only the changed lines. Check the run on `main` after merging. Before merging a change to the CodeQL setup, start the workflow by hand on the branch. The first full scan on `main` after H5 found 24 findings that pull requests had never reported. 18 were fixed: objects built from request keys now use `Object.fromEntries`, parsing of `.env` imports and PEM text takes linear time, and Slack replies go only to Slack's own origin. The other 6 are accepted below.
+**Full scans:** a green pull request doesn't prove the whole codebase passes, because its scan covers only the changed lines. Check the run on `main` after merging. Before merging a change to the CodeQL setup, start the workflow by hand on the branch. The first full scan on `main` after H5 found 24 findings that pull requests had never reported. 18 were fixed: objects built from request keys now use `Object.fromEntries`, parsing of `.env` imports and PEM text takes linear time, and Slack replies go only to Slack's own origin. The other 6 are accepted below. The Slack reply is listed there too: after the fix, CodeQL still can't prove the configured stand-in origin is fixed.
 
 **CodeQL findings accepted** (`.github/codeql/accepted-findings.txt`, each with its reason; review by 2027-06-30). No rule is turned off; the same finding in any other file still fails the build:
 - `js/user-controlled-bypass` in the session check, delegations, the broker and Slack settings. The condition only decides whether a verification step runs (a user token, a new bot token), and skipping it grants nothing.
@@ -215,6 +215,7 @@ The **Security** workflow (`.github/workflows/security.yml`) runs on every pull 
 - `js/reflected-xss` in the webhook's responses. They are JSON (`application/json`, `nosniff`), and the webhook serves no HTML.
 - `js/regex-injection` and `js/loop-bound-injection` in response filters. Custom patterns are regular expressions that administrators write on purpose, limited in number and length.
 - `py/clear-text-logging-sensitive-data` in `check-manifests.py` and the Python injector. They print resource and file names, never values.
+- `js/request-forgery` in Slack interaction replies. The request goes only to `https://hooks.slack.com` or the configured stand-in; only the path comes from `response_url`, which is read after Slack's signature verifies. The first full scan's finding here was real (any host could be reached) and is fixed.
 
 **Accepted for now (moderate, no fix without a major upgrade):**
 - `typeorm` 0.3 pulls in vulnerable `glob` and `minimatch`. TypeORM applies them only to file patterns from its own configuration, never to user input. The fix is TypeORM 1.x.
