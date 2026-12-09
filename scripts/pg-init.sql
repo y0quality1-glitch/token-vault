@@ -22,7 +22,9 @@ BEGIN
   END IF;
 END $$;
 
-GRANT CONNECT ON DATABASE token_vault, token_vault_test, token_vault_e2e TO token_vault_app;
+-- Only the databases that exist (CI creates just the one it tests with).
+SELECT format('GRANT CONNECT ON DATABASE %I TO token_vault_app', datname)
+FROM pg_database WHERE datname IN ('token_vault', 'token_vault_test', 'token_vault_e2e') \gexec
 
 DO $$
 BEGIN
