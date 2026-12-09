@@ -485,7 +485,7 @@ function OrganizationPolicyCard({ org }: { org: Organization }) {
           {DUAL_CONTROL_KINDS.map((k) => (
             <Checkbox key={k.kind} checked={f.dualControl.includes(k.kind)} onChange={(v) => setF({ ...f, dualControl: v ? [...f.dualControl, k.kind] : f.dualControl.filter((x) => x !== k.kind) })} label={k.label} />
           ))}
-          <p className="text-xs text-slate-500">Turning dual control off, or relaxing sign-in rules, needs a second person too when "Relaxing sign-in rules or dual control itself" is on.</p>
+          <p className="text-xs text-slate-500">Turning dual control off, or relaxing sign-in rules, needs a second person too when "Relaxing sign-in rules, alert rules or dual control itself, or adding a SIEM reader" is on.</p>
         </fieldset>
         <Button
           loading={save.pending}

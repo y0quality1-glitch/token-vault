@@ -26,6 +26,8 @@ import { WebhookHealthPage } from '@/pages/webhook/WebhookHealthPage';
 import { PlaygroundPage } from '@/pages/PlaygroundPage';
 import { AccessLogsPage } from '@/pages/audit/AccessLogsPage';
 import { SecurityEventsPage } from '@/pages/audit/SecurityEventsPage';
+import { AlertsPage } from '@/pages/audit/AlertsPage';
+import { AlertSettingsPage } from '@/pages/settings/AlertSettingsPage';
 import { OrganizationSettingsPage } from '@/pages/settings/OrganizationSettingsPage';
 import { MembersPage } from '@/pages/settings/MembersPage';
 import { UserIdentityPage } from '@/pages/settings/UserIdentityPage';
@@ -198,6 +200,22 @@ export function App() {
           element={
             <RequirePermission permission={PERMISSIONS.AUDIT_READ}>
               <SecurityEventsPage />
+            </RequirePermission>
+          }
+        />
+        <Route
+          path="audit/alerts"
+          element={
+            <RequirePermission permission={PERMISSIONS.AUDIT_READ}>
+              <AlertsPage />
+            </RequirePermission>
+          }
+        />
+        <Route
+          path="settings/alerts"
+          element={
+            <RequirePermission permission={PERMISSIONS.AUDIT_READ}>
+              <AlertSettingsPage />
             </RequirePermission>
           }
         />

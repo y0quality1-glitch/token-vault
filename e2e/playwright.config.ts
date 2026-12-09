@@ -123,6 +123,8 @@ export default defineConfig({
         NOTIFICATION_INTERVAL_MS: '1000',
         // Audit anchors (H4b): often, into a file spec 05 reads; a reset at start publishes a marker that retires older lines.
         AUDIT_ANCHOR_INTERVAL_MS: '10000',
+        // Alerts (H4c): the timer is off so alerts never land between other specs' steps; spec 40 uses "Check now".
+        ALERT_INTERVAL_MS: '0',
         AUDIT_ANCHOR_FILE: resolve(LOG_DIR, 'audit-anchors.jsonl'),
         VAULT_ENCRYPTION_KEY: '',
         // Slack approvals talk to a stand-in Slack started by 28-slack-approvals.spec.ts.

@@ -13,6 +13,7 @@ import { secretTypeSync } from './services/secretTypeService/registry';
 import { startSecretLifecycle } from './services/secretService/secretLifecycle.job';
 import { startNotificationDelivery } from './services/notificationService/notificationService.service';
 import { publishAuditResets, startAuditAnchoring } from './services/auditService/anchoring';
+import { startAlerting } from './services/alertService/alerting';
 
 async function main() {
   await runMigrations();
@@ -41,6 +42,7 @@ async function main() {
   const secretLifecycle = startSecretLifecycle();
   const notifications = startNotificationDelivery();
   const anchoring = startAuditAnchoring();
+  const alerting = startAlerting();
 
   const shutdown = (signal: string) => {
     console.log(`[api] ${signal} received, shutting down`);
@@ -49,6 +51,7 @@ async function main() {
     if (secretLifecycle) clearInterval(secretLifecycle);
     if (notifications) clearInterval(notifications);
     if (anchoring) clearInterval(anchoring);
+    if (alerting) clearInterval(alerting);
     server.close(() => void closeDatabase().finally(() => process.exit(0)));
     setTimeout(() => process.exit(1), 5000).unref();
   };

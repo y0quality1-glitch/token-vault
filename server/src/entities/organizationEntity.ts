@@ -1,5 +1,5 @@
 import { BaseEntity, Column, Entity, PrimaryColumn } from 'typeorm';
-import type { DualControlKind, Environment, MfaRequirement } from '@token-vault/shared';
+import type { AlertSettings, DualControlKind, Environment, MfaRequirement } from '@token-vault/shared';
 import { tsColumn } from './columns';
 
 /** Table `organizations` (see the baseline migration for constraints, indexes and triggers). */
@@ -46,4 +46,12 @@ export class OrganizationEntity extends BaseEntity {
   /** Hardening H3: admin actions that need a second person's approval. */
   @Column({ name: 'dual_control', type: 'jsonb', default: () => "'[]'::jsonb" })
   dualControl!: DualControlKind[];
+
+  /** Hardening H4c: alert rules and working hours as saved (possibly partial; see alertSettingsWithDefaults). */
+  @Column({ name: 'alert_settings', type: 'jsonb', default: () => "'{}'::jsonb" })
+  alertSettings!: Partial<AlertSettings>;
+
+  /** How far the alert job has read this organization's audit stream. */
+  @tsColumn('alerts_scanned_until', true)
+  alertsScannedUntil!: string | null;
 }

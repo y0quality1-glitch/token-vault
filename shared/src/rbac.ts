@@ -29,6 +29,8 @@ export const PERMISSIONS = {
   NOTIFICATION_MANAGE: 'notification:manage',
   /** Organization-defined secret types (spec 4.9.3 K). */
   SECRET_MANAGE_TYPES: 'secret:manage_types',
+  /** Alerts on unusual activity: triage them, set the rules, and issue SIEM readers (hardening H4c). */
+  ALERT_MANAGE: 'alert:manage',
 } as const;
 
 export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
@@ -57,7 +59,7 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     P.NOTIFICATION_MANAGE,
     P.SECRET_MANAGE_TYPES,
   ],
-  SECURITY_ADMIN: [P.ORG_READ, P.POLICY_MANAGE, P.GRANT_REVOKE, P.GRANT_APPROVE, P.AUDIT_READ, P.SECRET_READ_METADATA, P.SECRET_MANAGE_ACCESS, P.SECRET_DELETE, P.NOTIFICATION_MANAGE],
+  SECURITY_ADMIN: [P.ORG_READ, P.POLICY_MANAGE, P.GRANT_REVOKE, P.GRANT_APPROVE, P.AUDIT_READ, P.SECRET_READ_METADATA, P.SECRET_MANAGE_ACCESS, P.SECRET_DELETE, P.NOTIFICATION_MANAGE, P.ALERT_MANAGE],
   DEVELOPER: [P.ORG_READ, P.AGENT_MANAGE, P.SECRET_READ_METADATA],
   AUDITOR: [P.ORG_READ, P.AUDIT_READ, P.SECRET_READ_METADATA],
 };

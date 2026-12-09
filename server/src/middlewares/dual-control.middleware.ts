@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
-import { MFA_ADMIN_ROLES, canonicalJson, type DualControlKind } from '@token-vault/shared';
+import { MFA_ADMIN_ROLES, alertSettingsWithDefaults, canonicalJson, type DualControlKind } from '@token-vault/shared';
 import { GenericResponse } from '../core/GenericResponse';
 import { db } from '../databases/client';
-import { AdminApprovalEntity, PolicyEntity, SecretEntity } from '../entities';
+import { AdminApprovalEntity, OrganizationEntity, PolicyEntity, SecretEntity } from '../entities';
 import { newId } from '../lib/ids';
 import { recordEvent } from '../services/auditService/auditService.service';
+import { alertSettingsRelaxed, parseAlertSettings } from '../services/alertService/alertService.service';
 
 /**
  * Dual control (hardening H3). When the organization puts an action kind under dual control, the
@@ -132,6 +133,21 @@ export const weakensPolicy = async (req: Request) => {
 
 /** /member/save: giving a member an administrative role. */
 export const grantsAdminRole = async (req: Request) => ((MFA_ADMIN_ROLES as readonly string[]).includes(String(req.body?.role)) ? `Give member ${req.body.id} the role ${req.body.role}` : null);
+
+/** /alert/saveSettings: turning a rule off, raising a threshold, no longer pausing agents (hardening H4c). */
+export const relaxesAlerting = async (req: Request) => {
+  const org = await db.findOneBy(OrganizationEntity, { id: req.ctx!.org!.id });
+  let next;
+  try {
+    next = parseAlertSettings(req.body);
+  } catch {
+    return null; // invalid: the service answers 400
+  }
+  return alertSettingsRelaxed(alertSettingsWithDefaults(org?.alertSettings), next);
+};
+
+/** /alert/createReader: a SIEM reader can read the whole audit stream. */
+export const addsSiemReader = async (req: Request) => `Add SIEM reader "${String(req.body?.name ?? '').trim().slice(0, 80)}", which can read every audit record`;
 
 /** /organization/security: relaxing the MFA requirement, or removing actions from dual control. */
 export const relaxesSecurity = async (req: Request) => {
