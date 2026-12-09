@@ -1,2 +1,2 @@
 # Python tools the CI workflow installs (checked by pip-audit in the Security workflow).
-pyyaml==6.0.2
+pyyaml==6.0.4
