@@ -300,8 +300,7 @@ export async function executeAgentRequest(ctx: ExecuteContext): Promise<{ status
     return respond({ ...base, status: 400, orgId, agent, integration: null, operation: opGuess, resource: resGuess, decision: 'DENY', code: DECISION_CODES.MALFORMED_REQUEST, reason, checks: [authCheck, ...skippedChecks(2)] });
   }
   const req = parsedBody.data;
-  const resource: Record<string, string> = {};
-  for (const [k, v] of Object.entries(req.resource)) if (v) resource[k] = v;
+  const resource: Record<string, string> = Object.fromEntries(Object.entries(req.resource).filter(([, v]) => v)); // own properties only
 
   const operation = getOperation(req.operation);
   if (!operation) {

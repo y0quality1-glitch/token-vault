@@ -47,21 +47,28 @@ interface Item {
 }
 
 /** KEY=VALUE lines; `export ` prefixes, comments, blank lines and surrounding quotes handled. */
+// Parsed with indexOf and anchored, non-overlapping patterns only: the text comes from a request
+// (up to 384 KB), and patterns like /\s+#.*$/ take quadratic time on a long run of spaces.
 export function parseDotEnv(text: string): { variables: Record<string, string>; issues: string[] } {
-  const variables: Record<string, string> = {};
+  const variables = new Map<string, string>(); // keys come from the file: never an object's own properties until fromEntries
   const issues: string[] = [];
-  text.split(/\r?\n/).forEach((raw, i) => {
+  text.split('\n').forEach((raw, i) => {
     const line = raw.trim();
     if (!line || line.startsWith('#')) return;
-    const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*(.*)$/.exec(line);
-    if (!m) return void issues.push(`line ${i + 1}: not KEY=VALUE`);
-    let v = m[2]!;
-    if (/^"(.*)"$/.test(v)) v = v.slice(1, -1).replace(/\\n/g, '\n').replace(/\\"/g, '"').replace(/\\\\/g, '\\');
-    else if (/^'(.*)'$/.test(v)) v = v.slice(1, -1);
-    else v = v.replace(/\s+#.*$/, '');
-    variables[m[1]!] = v;
+    const eq = line.indexOf('=');
+    let key = eq < 0 ? '' : line.slice(0, eq).trim();
+    if (/^export\s/.test(key)) key = key.slice('export'.length).trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(key)) return void issues.push(`line ${i + 1}: not KEY=VALUE`);
+    let v = line.slice(eq + 1).trimStart();
+    if (v.length >= 2 && v.startsWith('"') && v.endsWith('"')) v = v.slice(1, -1).replace(/\\n/g, '\n').replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+    else if (v.length >= 2 && v.startsWith("'") && v.endsWith("'")) v = v.slice(1, -1);
+    else {
+      const comment = v.search(/\s#/); // an unquoted value ends at whitespace followed by #
+      if (comment >= 0) v = v.slice(0, comment).trimEnd();
+    }
+    variables.set(key, v);
   });
-  return { variables, issues };
+  return { variables: Object.fromEntries(variables), issues };
 }
 
 export default class SecretImportService {

@@ -2,6 +2,7 @@ import { createHash, createPublicKey, verify, type KeyObject } from 'node:crypto
 import { canonicalJson, signaturePayloadFor, type CatalogKind, type SignedDefinition } from './canonical';
 import { validateSecretTypeDefinition, type SecretTypeDefinition } from '../secrets/schema';
 import { validateProviderDefinition, type ProviderDefinition } from './schema';
+import { pemBlocks } from '../pem';
 
 /**
  * Node-only helpers for verifying CMS-signed definitions (import "@token-vault/shared/signing").
@@ -27,7 +28,7 @@ export type PinnedKeys = Map<string, KeyObject>;
  * rotation). Throws if there is none or one is malformed.
  */
 export function parsePinnedKeys(pemBundle: string): PinnedKeys {
-  const blocks = pemBundle.match(/-----BEGIN PUBLIC KEY-----[\s\S]*?-----END PUBLIC KEY-----/g) ?? [];
+  const blocks = pemBlocks(pemBundle, 'PUBLIC KEY');
   if (blocks.length === 0) throw new Error('no PEM public key found');
   const keys: PinnedKeys = new Map();
   for (const pem of blocks) {

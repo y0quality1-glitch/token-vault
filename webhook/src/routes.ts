@@ -101,7 +101,8 @@ async function requireSignature(req: SignedRequest, res: Response, next: NextFun
 /** Signs the response body so the control plane can verify it came from this webhook. */
 function signedJson(req: SignedRequest, res: Response, status: number, body: unknown) {
   const text = JSON.stringify(body);
-  res.status(status).set('x-tv-response-signature', signResponse(req.tvSecret ?? config.signingSecret, req.tvNonce ?? '', text)).type('application/json').send(text);
+  // JSON only, never sniffed as HTML: request values echoed in errors cannot run as script.
+  res.status(status).set('x-tv-response-signature', signResponse(req.tvSecret ?? config.signingSecret, req.tvNonce ?? '', text)).set('x-content-type-options', 'nosniff').type('application/json').send(text);
 }
 
 /** Maps credential-use failures to signed, non-revealing responses. */
@@ -346,10 +347,14 @@ function validSecret(method: AuthMethodDefinition, secret: unknown): secret is s
   return method.secretPattern ? new RegExp(method.secretPattern).test(secret) : true;
 }
 
+/** String fields of a request object; fromEntries keeps request keys (even __proto__) as plain own properties. */
 function stringRecord(v: unknown): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) if (typeof x === 'string') out[k] = x;
-  return out;
+  return v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === 'string')) : {};
+}
+
+/** Credential metadata from a request: string values, short keys and values. */
+function safeMetadata(metadata: unknown): Record<string, string> {
+  return Object.fromEntries(Object.entries(stringRecord(metadata)).map(([k, v]) => [k.slice(0, 40), v.slice(0, 200)]));
 }
 
 function str(v: unknown, max = 200): string {
@@ -420,8 +425,7 @@ export function buildRouter() {
     if (!str(org_id) || !def) {
       return signedJson(req, res, 400, { error: { code: 'INVALID_CREDENTIAL_REQUEST', message: 'org_id and a known provider are required' } });
     }
-    const safeMeta: Record<string, string> = {};
-    for (const [k, v] of Object.entries(metadata ?? {})) if (typeof v === 'string') safeMeta[k.slice(0, 40)] = v.slice(0, 200);
+    const safeMeta = safeMetadata(metadata);
 
     if (type === 'github_app') {
       if (!def.auth.some((a) => a.plugin === 'github_app')) return signedJson(req, res, 400, { error: { code: 'INVALID_CREDENTIAL_REQUEST', message: `${def.name} does not support GitHub App credentials` } });
@@ -519,8 +523,7 @@ export function buildRouter() {
     if (typeof client_id !== 'string' || !/^\S{1,300}$/.test(client_id) || typeof client_secret !== 'string' || client_secret.length < 8 || client_secret.length > 1000) {
       return signedJson(req, res, 400, { error: { code: 'INVALID_CREDENTIAL_REQUEST', message: 'A client ID and a client secret (8+ characters) are required' } });
     }
-    const safeMeta: Record<string, string> = {};
-    for (const [k, v] of Object.entries(metadata ?? {})) if (typeof v === 'string') safeMeta[k.slice(0, 40)] = v.slice(0, 200);
+    const safeMeta = safeMetadata(metadata);
     const started = oauth.start(config.modeFor(def.key), method, { clientId: client_id, clientSecret: client_secret, redirectUri: redirect.toString() });
     const rec = await store.createCredential(org_id, def.key, JSON.stringify(started.credential), { ...safeMeta, auth: 'oauth2', auth_method: method.id }, oauth.maskOAuth(started.credential));
     console.log(`[vault] started OAuth connection ${rec.credentialRef} provider=${def.key}`);

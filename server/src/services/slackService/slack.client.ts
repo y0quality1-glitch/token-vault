@@ -42,9 +42,20 @@ export const slack = {
 
 /** Replies through an interaction's response_url (replaces the message, or answers only the clicker). */
 export async function respond(responseUrl: string, body: Record<string, unknown>): Promise<void> {
-  // Only Slack's own hooks host (or the configured stand-in) is called with interaction replies.
-  const allowed = new URL(config.slackApiUrl).origin;
-  const target = new URL(responseUrl);
-  if (target.origin !== allowed && target.hostname !== 'hooks.slack.com') return;
-  await fetch(responseUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(5_000) }).catch(() => undefined);
+  // Only Slack's own hooks origin (https, default port) or the configured stand-in is called with
+  // interaction replies. The URL is that fixed origin, "/", then the payload's path and query, joined
+  // as text: resolving the path against the origin (new URL(path, origin)) would let "//other.host/…"
+  // replace the host.
+  let target: URL;
+  try {
+    target = new URL(responseUrl);
+  } catch {
+    return;
+  }
+  const rest = `${target.pathname.replace(/^\/+/, '')}${target.search}`;
+  let url: string;
+  if (target.origin === 'https://hooks.slack.com') url = `https://hooks.slack.com/${rest}`;
+  else if (target.origin === new URL(config.slackApiUrl).origin) url = `${new URL(config.slackApiUrl).origin}/${rest}`;
+  else return;
+  await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(5_000), redirect: 'error' }).catch(() => undefined);
 }

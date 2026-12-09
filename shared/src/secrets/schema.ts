@@ -256,22 +256,25 @@ function checkValue(f: z.infer<typeof metadataField>, v: unknown): { value?: Sec
 }
 
 function checkRecord(spec: Record<string, z.infer<typeof metadataField>>, raw: unknown, where: string): { value: SecretPayload; issues: Record<string, string> } {
-  const issues: Record<string, string> = {};
-  const value: SecretPayload = {};
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { value, issues: { [where]: 'must be an object' } };
+  // Maps, turned into objects with fromEntries: field names come from the request (unknown ones) and
+  // from type definitions, and never become anything but plain own properties (not even __proto__).
+  const issues = new Map<string, string>();
+  const value = new Map<string, SecretPayload[string]>();
+  const result = () => ({ value: Object.fromEntries(value) as SecretPayload, issues: Object.fromEntries(issues) });
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { value: {}, issues: { [where]: 'must be an object' } };
   const input = raw as Record<string, unknown>;
-  for (const k of Object.keys(input)) if (!spec[k]) issues[k] = 'is not a field of this secret type';
+  for (const k of Object.keys(input)) if (!Object.hasOwn(spec, k)) issues.set(k, 'is not a field of this secret type');
   for (const [name, f] of Object.entries(spec)) {
-    const v = input[name];
+    const v = Object.hasOwn(input, name) ? input[name] : undefined;
     if (v === undefined || v === null || v === '') {
-      if (f.required) issues[name] = `${f.label} is required`;
+      if (f.required) issues.set(name, `${f.label} is required`);
       continue;
     }
     const r = checkValue(f, v);
-    if (r.issue) issues[name] = `${f.label} ${r.issue}`;
-    else value[name] = r.value!;
+    if (r.issue) issues.set(name, `${f.label} ${r.issue}`);
+    else value.set(name, r.value!);
   }
-  return { value, issues };
+  return result();
 }
 
 /**
