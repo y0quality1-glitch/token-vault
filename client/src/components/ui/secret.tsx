@@ -49,6 +49,8 @@ export function SecretOnceDialog({
   secret,
   onDone,
   extraAction,
+  secretLabel = 'Agent API credential',
+  storeIn = "the agent's secret manager",
 }: {
   open: boolean;
   title: string;
@@ -56,6 +58,10 @@ export function SecretOnceDialog({
   secret: string;
   onDone: () => void;
   extraAction?: { label: string; onClick: () => void };
+  /** What the secret is, above it. */
+  secretLabel?: string;
+  /** Where to keep it ("Copy it into … now"). */
+  storeIn?: string;
 }) {
   const [ack, setAck] = useState(false);
   const [revealed, setRevealed] = useState(true);
@@ -93,12 +99,12 @@ export function SecretOnceDialog({
         <div className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
           <span>
-            <strong>This secret will not be shown again.</strong> Token Vault stores only a scrypt hash of it. Copy it into the agent's secret manager now. If it is lost, rotate the credential.
+            <strong>This secret will not be shown again.</strong> Token Vault stores only a scrypt hash of it. Copy it into {storeIn} now. If it is lost, rotate the credential.
           </span>
         </div>
         <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium uppercase tracking-wide text-slate-500">Agent API credential</span>
+            <span className="text-xs font-medium uppercase tracking-wide text-slate-500">{secretLabel}</span>
             <div className="flex gap-2">
               <Button variant="ghost" size="sm" onClick={() => setRevealed((r) => !r)}>
                 {revealed ? 'Hide' : 'Reveal'}

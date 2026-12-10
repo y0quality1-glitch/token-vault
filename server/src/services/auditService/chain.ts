@@ -1,5 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import type { ChainVerification, IntegrityProblemKind } from '@token-vault/shared';
+import type { AnchorCheck, AnchorSource, ChainVerification, IntegrityProblemKind } from '@token-vault/shared';
 
 /**
  * Tamper-evident audit chain (pure functions; no database or config access).
@@ -12,8 +12,8 @@ import type { ChainVerification, IntegrityProblemKind } from '@token-vault/share
  *
  * Verification catches a modified record (hash mismatch), a removed or reordered record
  * (broken link / sequence gap), and a forged or re-hashed record (invalid MAC: forging
- * needs the key). Not detectable without an external copy of the head: deleting the
- * newest records. Exporting the head (seq + hash) periodically closes that gap.
+ * needs the key). Deleting the newest records leaves a chain that verifies on its own; it is
+ * caught against anchors (H4b): signed copies of the head (seq + hash) kept outside the database.
  */
 export type ChainTable = 'audit_events' | 'access_requests';
 export const GENESIS = '0'.repeat(64);
@@ -79,13 +79,28 @@ export function chainBatch<T extends { organizationId: string; createdAt: string
 
 const safeEqual = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
-/** Verifies an organization's chain. `rows` must be the chained rows ordered by seq. */
+/** An anchor to check a chain against, with its signature already checked (see lib/audit-anchor). */
+export interface AnchorInput {
+  /** The anchor row's id, or where an outside copy came from. */
+  id: string;
+  seq: number;
+  hash: string;
+  at: string;
+  source: AnchorSource;
+  signatureValid: boolean;
+}
+
+/**
+ * Verifies an organization's chain. `rows` must be the chained rows ordered by seq. Every anchor
+ * must match the record at its position, and the chain must reach the newest one.
+ */
 export function verify(
   key: string,
   table: ChainTable,
   orgId: string,
   rows: ReadonlyArray<{ id: string; seq: number; prevHash: string | null; hash: string | null; mac: string | null }>,
   legacyRecords: number,
+  anchors: readonly AnchorInput[] = [],
 ): ChainVerification {
   const problems: ChainVerification['problems'] = [];
   const report = (seq: number | null, id: string, kind: IntegrityProblemKind, detail: string) => {
@@ -104,6 +119,24 @@ export function verify(
     prev = { seq: row.seq, hash: row.hash ?? '' };
   }
   const head = rows.at(-1);
+  const bySeq = new Map(rows.map((r) => [r.seq, r.hash]));
+  const headSeq = head?.seq ?? 0;
+  let newest: AnchorInput | null = null;
+  let beyond: AnchorInput | null = null;
+  for (const a of anchors) {
+    if (!a.signatureValid) {
+      report(a.seq, a.id, 'anchor_invalid', `The anchor for record #${a.seq} (${a.source}) has an invalid signature: it was forged, changed, or signed with another key`);
+      continue;
+    }
+    if (!newest || a.seq > newest.seq) newest = a;
+    if (a.seq > headSeq) {
+      if (!beyond || a.seq > beyond.seq) beyond = a;
+    } else if (bySeq.get(a.seq) !== a.hash) {
+      report(a.seq, a.id, 'anchor_mismatch', `Record #${a.seq} is not the record anchored on ${a.at} (${a.source}): it was replaced`);
+    }
+  }
+  if (beyond) report(headSeq || null, beyond.id, 'truncated', `The chain ends at record #${headSeq}, but an anchor from ${beyond.at} (${beyond.source}) vouches for record #${beyond.seq}: the newest records were deleted`);
+  const anchor: AnchorCheck | null = newest ? { seq: newest.seq, hash: newest.hash, at: newest.at, source: newest.source, checked: anchors.length } : null;
   return {
     table,
     ok: problems.length === 0,
@@ -113,5 +146,7 @@ export function verify(
     headSeq: head?.seq ?? null,
     headHash: head?.hash ?? null,
     problems,
+    anchor,
+    anchorSourcesUnavailable: [],
   };
 }

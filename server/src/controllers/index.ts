@@ -6,6 +6,7 @@ import { APIHealthCheckController } from './apiHealthController/apiHealthControl
 import { ApiClientController } from './apiClientController/apiClientController.controller';
 import { ApprovalController } from './approvalController/approvalController.controller';
 import { AuditEventController } from './auditEventController/auditEventController.controller';
+import { AlertController } from './alertController/alertController.controller';
 import { AuthController } from './authController/authController.controller';
 import type { BaseController } from './baseController';
 import { DashboardController } from './dashboardController/dashboardController.controller';
@@ -64,6 +65,7 @@ export const adminControllers = (): BaseController[] => [
   new SlackSettingsController(),
   new AccessRequestController(),
   new AuditEventController(),
+  new AlertController(),
   new DemoController(),
 ];
 
