@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, Bot, CheckCircle2, FlaskConical, Github, Lock } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Bot, CheckCircle2, FlaskConical, Lock } from 'lucide-react';
+import { Github } from '@/components/ui/github-icon';
 import { PERMISSIONS, type Agent, type GrantDetail, type Integration, type OnBehalfOfMode } from '@token-vault/shared';
 import { getProvider, operationLabel, useProviders } from '@/lib/providers';
 import { useMutation, usePost } from '@/hooks/useApi';

@@ -1,4 +1,5 @@
-import { ArrowRight, Bot, Building2, Cloud, Github, Lock, ShieldCheck } from 'lucide-react';
+import { ArrowRight, Bot, Building2, Cloud, Lock, ShieldCheck } from 'lucide-react';
+import { Github } from '@/components/ui/github-icon';
 import { cn } from '@/lib/utils';
 
 /**
