@@ -190,5 +190,5 @@ suite('audit anchors (H4b)', () => {
     expect(report.ok).toBe(true);
     await m.anchoring.anchorChains();
     expect((await m.log.verifyIntegrity(DEMO)).ok).toBe(true);
-  });
+  }, 30_000); // reseeds the whole database mid-test: 4–5 s alone, more under load
 });
