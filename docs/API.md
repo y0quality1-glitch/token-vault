@@ -4,7 +4,7 @@
 
 **Step-up.** Sensitive actions need a second factor entered within the last 5 minutes when the user has one (403 `MFA_STEP_UP_REQUIRED`; the console asks for a code and retries): `/secret/retrieve` (reveal), `/secretExport/request` and `/prepare`, `/secretAccess/save`, `/member/save`, `/userIssuer/save` and `/delete`, `/workloadIdentity/save` and `/delete`, `/organization/liftEmergencyStop` and `/organization/security`. Sessions end after `sessionIdleMinutes` without activity (401 `SESSION_IDLE`) and at most 8 hours after sign-in.
 
-**Dual control.** When an organization turns it on (`dualControl` under `/organization/security`), these actions need a second person: revealing a production value (`/secret/retrieve`), granting a production secret (`/secretAccess/save`), creating, changing or deleting a workload identity (`/workloadIdentity/save`, `/delete`), weakening a policy (`/policy/save` that disables it or loosens its effect), giving an admin role (`/member/save`), and relaxing sign-in rules or dual control itself (`/organization/security`). The first call answers **202** with `{approval_id, status: PENDING, decision_code: DUAL_CONTROL_REQUIRED, kind, summary, expires_at, reason}` and does nothing. Another member with `grant:approve` (Owner, Security Admin) approves it under `/adminApproval`; the requester then sends the **identical** request again with the header `x-tv-approval-id: <approval_id>`. The body must match exactly (a digest is compared), the approval works once and within an hour (409 `APPROVAL_PENDING` or `APPROVAL_INVALID` otherwise). Pending requests expire after 24 hours.
+**Dual control.** When an organization turns it on (`dualControl` under `/organization/security`), these actions need a second person: revealing a production value (`/secret/retrieve`), granting a production secret (`/secretAccess/save`), creating, changing or deleting a workload identity (`/workloadIdentity/save`, `/delete`), weakening a policy (`/policy/save` that disables it or loosens its effect), giving an admin role (`/member/save`), relaxing sign-in rules or dual control itself (`/organization/security`), relaxing alert rules (`/alert/saveSettings`) and adding a SIEM reader (`/alert/createReader`); the last three are the `security_settings` kind. The first call answers **202** with `{approval_id, status: PENDING, decision_code: DUAL_CONTROL_REQUIRED, kind, summary, expires_at, reason}` and does nothing. Another member with `grant:approve` (Owner, Security Admin) approves it under `/adminApproval`; the requester then sends the **identical** request again with the header `x-tv-approval-id: <approval_id>`. The body must match exactly (a digest is compared), the approval works once and within an hour (409 `APPROVAL_PENDING` or `APPROVAL_INVALID` otherwise). Pending requests expire after 24 hours.
 
 **Rate limits.** Admin API requests and failed agent authentications are counted per source address in the database, so limits hold across instances (`ADMIN_RATE_LIMIT_PER_MINUTE`, `AGENT_AUTH_FAILURES_PER_MINUTE`). Over the limit: 429 `RATE_LIMITED` with `Retry-After`.
 
@@ -85,7 +85,7 @@ Authenticated with the `tv_session` httpOnly cookie, which is set by `POST /auth
 | POST | `/secretPolicy/save` | `secret:manage_versions` | `{scope: ORGANIZATION \| PROJECT \| WORKSPACE, project?, workspace?, expiryWarningDays, defaultExpiresInDays, keepVersions, keepDays}` (each a number or null = not set here). Replaces that level's policy; all null removes it. The most specific level that sets a value wins, then the secret type's default |
 | DELETE | `/secretPolicy/delete/:id` | `secret:manage_versions` | |
 | POST | `/notificationChannel/getall` | `notification:manage` | Channels with their last delivery |
-| POST | `/notificationChannel/save` | `notification:manage` | (201 on create) `{id?, name, kind: EMAIL \| WEBHOOK \| SLACK, enabled, events: [secret.created, secret.updated, secret.expiring, secret.expired, secret.rotation_scheduled, secret.rotation_succeeded, secret.rotation_failed, secret.access_denied, secret.revoked, secret.provider_failure], scope?: {project?, environment?}, recipients? (EMAIL), url? (WEBHOOK; https in production), rotateSigningSecret? (WEBHOOK), slackChannelId? (SLACK)}`. A webhook channel's `signingSecret` is returned once, on creation or replacement |
+| POST | `/notificationChannel/save` | `notification:manage` | (201 on create) `{id?, name, kind: EMAIL \| WEBHOOK \| SLACK, enabled, events: [secret.created, secret.updated, secret.expiring, secret.expired, secret.rotation_scheduled, secret.rotation_succeeded, secret.rotation_failed, secret.access_denied, secret.revoked, secret.provider_failure, audit.anchored, alert.raised], scope?: {project?, environment?}, recipients? (EMAIL), url? (WEBHOOK; https in production), rotateSigningSecret? (WEBHOOK), slackChannelId? (SLACK)}`. A webhook channel's `signingSecret` is returned once, on creation or replacement |
 | DELETE | `/notificationChannel/delete/:id` | `notification:manage` | |
 | POST | `/notificationChannel/test` | `notification:manage` | `{id}`: sends a test notification now, returns the delivery |
 | POST | `/notificationChannel/getDeliveries` · `/notificationChannel/retryDelivery` | `notification:manage` | `{channelId?, status?}` recent deliveries (`PENDING`, `DELIVERED`, `FAILED`); `{id}` send a failed one again |
@@ -153,7 +153,14 @@ Authenticated with the `tv_session` httpOnly cookie, which is set by `POST /auth
 | DELETE | `/workloadIdentity/delete/:id` | `policy:manage` | sign-ins with its tokens are refused; its sessions end |
 | POST | `/workloadIdentity/sessions` · `/workloadIdentity/revokeSessions` | any role · `policy:manage` | `{id}`: active sessions (agent, subject, source address, expiry); end them all |
 | POST | `/workloadIdentity/testToken` | `policy:manage` | `{id, token}` → `{valid: true, subject, expiresAt, agents, claims}` or `{valid: false, reason}`; signs nothing in |
-| POST | `/auditEvent/verifyIntegrity` | `audit:read` | verifies both audit hash chains → `{ok, verifiedAt, chains: [{table, ok, chainedRecords, legacyRecords, headSeq, headHash, problems}]}` |
+| POST | `/auditEvent/verifyIntegrity` | `audit:read` | verifies both audit hash chains, against every anchor in the database, the anchor file and S3 → `{ok, verifiedAt, chains: [{table, ok, chainedRecords, legacyRecords, headSeq, headHash, problems, anchor, anchorSourcesUnavailable}]}` |
+| POST | `/auditEvent/verifyAnchor` | `audit:read` | `{anchor}` (JSON text or object): checks one chain against an anchor kept elsewhere → a chain result as above; 400 `INVALID_ANCHOR`, `ANCHOR_OTHER_ORGANIZATION`, `ANCHOR_SIGNATURE_INVALID` |
+| POST | `/alert/getall` | `audit:read` | `{status?: OPEN \| ACKNOWLEDGED \| RESOLVED, rule?, agentId?, limit? (1–500, default 100)}` → `{items, open, acknowledged}`, newest first |
+| GET | `/alert/getbyid/:id` | `audit:read` | one alert: rule, severity, agent, title, detail, evidence (counts, addresses, secret names; never a value), window, `agentPaused`, who acknowledged and resolved it |
+| POST | `/alert/acknowledge` · `/alert/resolve` | `alert:manage` | `{id, note?}`; 409 once resolved (or, to acknowledge, once acknowledged). Audited as `alert.acknowledged` / `alert.resolved` |
+| POST | `/alert/checkNow` | `alert:manage` | runs the rules for this organization now → `{raised}` (the job runs every `ALERT_INTERVAL_MS` anyway) |
+| POST | `/alert/getSettings` · `/alert/saveSettings` | `audit:read` · `alert:manage` + recent MFA | `{rules: {read_burst, new_source_address, off_hours, repeated_refusals, emergency_stop_candidate: {enabled, threshold?, windowMinutes?, pauseAgent}}, workingHours: {days: [1–7], start: "HH:MM", end: "HH:MM", timeZone} \| null}`; 400 names each bad field. Relaxing a rule is held for a second person when dual control covers `security_settings` |
+| POST | `/alert/getReaders` · `/alert/createReader` · `/alert/revokeReader` | `alert:manage` (create: + recent MFA, dual control `security_settings`) | SIEM readers; `{name}` → 201 `{reader, key}` (the key `tvsr_…` is returned once); `{id}` |
 | POST | `/accessReview/getdata` | any role | active grants with review status, 30-day usage, due / unused / expiring counts (`{summary: "1"}` for counts only) |
 | POST | `/accessReview/certify` | `grant:revoke` | `{grantIds[], note?}`: records the review and restarts the 30-day interval. Revoke with `/grant/revoke` |
 | POST | `/demo/reset` | `demo:reset` | |
@@ -271,6 +278,20 @@ The response then carries `"acting_for": { "sub", "email", "name", "issuer" }`. 
 `POST /agent/v1/operation/getall` returns the shape of every operation of the applications the calling agent has a grant on (any status): the primary resource and extra resource fields (name, label, anchored pattern, example), and per operation its id, label, risk, whether the resource is required, and its inputs (type, required, maximum length). `version` changes whenever one of those definitions changes. Definitions are not secret; the MCP server uses this to offer typed tools. Authorization is still decided per request.
 
 `POST /agent/v1/capability/getdata` returns the calling agent's own grants: integration, operations, repositories, status and expiry. Revoked and expired grants are listed with their status, and superseded versions are omitted. Agent tooling uses it to pick an integration and to show the model what it may do. Authorization is still decided per request by `/execute`. See [AGENTS.md](AGENTS.md) for the SDK and MCP server.
+
+## SIEM export: `/siem/v1`
+
+A SIEM pulls the audit stream with a reader key (**Settings → Alerts & SIEM**), `Authorization: Bearer tvsr_<keyId>_<secret>`. Reachable through the console's address, like the agent API.
+
+| Method | Path | Returns |
+| --- | --- | --- |
+| GET | `/siem/v1/audit-events?after=<seq>&limit=<1–1000, default 500>` | security events in chain order: `{records, next_cursor, has_more}` |
+| GET | `/siem/v1/access-requests?after=<seq>&limit=…` | agent requests (the access log), the same way |
+
+- **Cursor:** `seq`, the record's position in its chain, so there are no gaps and no repeats. Pass `next_cursor` as `after` next time; start at `0`.
+- **NDJSON:** `Accept: application/x-ndjson` (or `format=ndjson`) returns one record per line, with the cursor in the `Token-Vault-Next-Cursor` and `Token-Vault-Has-More` headers.
+- **Records** carry `seq`, `prev_hash` and `hash`, so the SIEM can check that each record links to the one before. Records from before the chain existed are not exported.
+- **Errors:** 401 for a missing, wrong or revoked key; 400 `INVALID_CURSOR` or `INVALID_LIMIT`; 429 above 120 pulls a minute per reader. Pulls are not audited (they would feed the stream itself); the reader's *last pull* shows them.
 
 ## Slack: `/slack/interactions`
 

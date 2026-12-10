@@ -14,6 +14,7 @@ export default defineConfig({
     proxy: {
       '/api': 'http://localhost:4000',
       '/agent/v1': 'http://localhost:4000',
+      '/siem/v1': 'http://localhost:4000',
     },
   },
   preview: {
@@ -21,6 +22,7 @@ export default defineConfig({
     proxy: {
       '/api': 'http://localhost:4000',
       '/agent/v1': 'http://localhost:4000',
+      '/siem/v1': 'http://localhost:4000',
     },
   },
 });

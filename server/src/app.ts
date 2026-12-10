@@ -9,10 +9,12 @@ import { decisionJwks } from './lib/decision-token';
 import { webhookDecisionPublicKey } from './lib/webhook-decision';
 import { adminRateLimit, agentAuthFailureLimit } from './lib/rate-limit';
 import { requestScope } from './databases/scope';
+import { auditAnchorPublicKey } from './lib/audit-anchor';
 import { config } from './config';
 import { requestLogger } from './middlewares/http.middleware';
 import { registerSlackApprovals } from './services/slackService/slackService.service';
 import { setupSwagger } from './swagger';
+import { SIEM_PATH, siemRouter } from './services/alertService/siem';
 
 /** Admin console API (session cookie + RBAC). */
 export const PATH = '/api/v1';
@@ -54,6 +56,11 @@ export class App {
     // Public keys for decision tokens (integrations in decision-only or short-lived credential mode).
     app.get('/.well-known/jwks.json', (_req, res) => void res.set('cache-control', 'public, max-age=300').json(decisionJwks()));
     // The key customer webhooks pin to check that each request comes with a decision from this control plane (CONTROL_PLANE_DECISION_KEYS).
+    // Hardening H4b: the key audit anchors verify with, for checking a kept copy anywhere.
+    app.get('/.well-known/token-vault-audit-anchor-key', (_req, res) => {
+      const { publicKey, kid } = auditAnchorPublicKey();
+      res.set('cache-control', 'public, max-age=300').json({ publicKey, kid, algorithm: 'Ed25519', signs: 'canonical JSON (sorted keys) of every anchor field except sig' });
+    });
     app.get('/.well-known/token-vault-webhook-key', (_req, res) => {
       const k = webhookDecisionPublicKey();
       res.set('cache-control', 'public, max-age=300').json({ publicKey: k.publicKey, kid: k.kid, env: `CONTROL_PLANE_DECISION_KEYS=${k.publicKey}` });
@@ -61,8 +68,11 @@ export class App {
     // Hardening H3: shared rate limits (database-backed, across instances).
     app.use(PATH, adminRateLimit);
     app.use(AGENT_PATH, agentAuthFailureLimit);
+    app.use(SIEM_PATH, agentAuthFailureLimit);
     app.use(PATH, ...this.admin.map((c) => c.init().router));
     app.use(AGENT_PATH, ...this.agent.map((c) => c.init().router));
+    // Hardening H4c: SIEMs pull the audit stream with a reader key.
+    app.use(SIEM_PATH, siemRouter());
     setupSwagger(app, () => this.routes);
     // Slack button clicks (signed by Slack; Slack's format, no session).
     app.use('/slack', slackInteractionsRouter);

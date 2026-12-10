@@ -6,6 +6,8 @@ import { installScopedQueries } from './scope';
 
 /** Tables the app may read and append to, but never change (append-only triggers back this up). */
 const APPEND_ONLY = ['audit_events', 'access_requests'];
+/** Rows the app may update (a column at a time, the trigger allows which) but never delete (H4b). */
+const NEVER_DELETED = ['audit_anchors'];
 
 /** Whether row-level security applies to the app's database role (hardening H4a). */
 export interface RlsStatus {
@@ -78,6 +80,7 @@ class AppDatabase {
       await tx.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${r}`);
       await tx.query(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ${r}`);
       await tx.query(`REVOKE UPDATE, DELETE, TRUNCATE ON ${APPEND_ONLY.join(', ')} FROM ${r}`);
+      await tx.query(`REVOKE DELETE, TRUNCATE ON ${NEVER_DELETED.join(', ')} FROM ${r}`);
       await tx.query(`REVOKE ALL ON tv_migrations FROM ${r}`);
     });
   }

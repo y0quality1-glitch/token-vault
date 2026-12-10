@@ -25,6 +25,7 @@ const CATEGORIES = [
   { value: 'member.', label: 'Members' },
   { value: 'auth.', label: 'Authentication' },
   { value: 'grant_request.', label: 'Access requests' },
+  { value: 'alert.', label: 'Alerts' },
   { value: 'demo.', label: 'Demo controls' },
 ];
 

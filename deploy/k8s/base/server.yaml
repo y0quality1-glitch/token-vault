@@ -46,6 +46,10 @@ spec:
             - { name: CMS_CATALOG_URL, value: "http://cms-api.token-vault.svc.cluster.local:4200/catalog/v1" }
             - { name: CONSOLE_PUBLIC_URL, value: "https://console.token-vault.example.com" }
             - { name: CREDENTIAL_CHECK_INTERVAL_MS, value: "21600000" }
+            # Audit anchors (H4b) to S3 with Object Lock: set these in an overlay, with credentials from IRSA or
+            # Pod Identity and 443 egress to S3 (the network policy allows none). See docs/DEPLOYMENT.md.
+            # - { name: AUDIT_ANCHOR_S3_BUCKET, value: "example-token-vault-audit-anchors" }
+            # - { name: AUDIT_ANCHOR_S3_REGION, value: "us-east-1" }
           readinessProbe:
             httpGet: { path: /healthz, port: http }
             periodSeconds: 10

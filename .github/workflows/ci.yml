@@ -33,12 +33,12 @@ jobs:
       WEBHOOK_TEST_DATABASE_URL: postgres://token_vault_customer:token_vault_customer@127.0.0.1:5432/token_vault_customer_test
       CMS_TEST_DATABASE_URL: postgres://token_vault_cms:token_vault_cms@127.0.0.1:5432/token_vault_cms_test
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Create customer-zone and CMS roles and databases
         run: psql -h localhost -U token_vault -d postgres -v ON_ERROR_STOP=1 -f scripts/pg-init.sql
         env:
           PGPASSWORD: token_vault
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -70,12 +70,12 @@ jobs:
       E2E_WEBHOOK_DATABASE_URL: postgres://token_vault_customer:token_vault_customer@127.0.0.1:5432/token_vault_customer_e2e
       E2E_CMS_DATABASE_URL: postgres://token_vault_cms:token_vault_cms@127.0.0.1:5432/token_vault_cms_e2e
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Create customer-zone and CMS roles and databases
         run: psql -h localhost -U token_vault -d postgres -v ON_ERROR_STOP=1 -f scripts/pg-init.sql
         env:
           PGPASSWORD: token_vault
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -88,7 +88,7 @@ jobs:
         run: npm run test:e2e
       - name: Upload Playwright report and service logs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: e2e-report
           path: |
@@ -123,7 +123,7 @@ jobs:
       localstack:
         image: localstack/localstack:3.8
         env:
-          SERVICES: kms,route53
+          SERVICES: kms,route53,s3
         ports: ['4566:4566']
       # Secret Management phase 7: MySQL dynamic credentials and ACME issuance (Pebble, the ACME test CA).
       mysql:
@@ -154,24 +154,31 @@ jobs:
       AWS_SECRET_ACCESS_KEY: test
       AWS_REGION: us-east-1
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Create customer-zone and CMS roles and databases
         run: psql -h localhost -U token_vault -d postgres -v ON_ERROR_STOP=1 -f scripts/pg-init.sql
         env:
           PGPASSWORD: token_vault
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
       - run: npm ci
       - name: Wait for Vault, LocalStack and Pebble
         run: |
-          for i in $(seq 1 60); do curl -sf localhost:8200/v1/sys/health >/dev/null && curl -sf localhost:4566/_localstack/health | grep -q '"kms": "\(available\|running\)"' && curl -sfk https://localhost:14000/dir >/dev/null && exit 0; sleep 2; done
+          for i in $(seq 1 60); do curl -sf localhost:8200/v1/sys/health >/dev/null && curl -sf localhost:4566/_localstack/health | grep -q '"kms": "\(available\|running\)"' && curl -sf localhost:4566/_localstack/health | grep -q '"s3": "\(available\|running\)"' && curl -sfk https://localhost:14000/dir >/dev/null && exit 0; sleep 2; done
           echo "key services did not start"; exit 1
       # Includes the provider tests against real Vault Transit and the KMS API, and the store's move from an env key to each;
       # MySQL dynamic credentials, Vault PKI issuing, and ACME issuing through Pebble with DNS-01 (Route 53 on LocalStack).
       - name: Webhook tests with the key services
         run: npm test -w webhook
+      # Audit anchors (H4b) published to an S3 bucket with Object Lock, read back after the database's own are removed.
+      - name: Audit anchor tests against S3 with Object Lock
+        run: npx vitest run test/audit-anchors.test.ts
+        working-directory: server
+        env:
+          TEST_DATABASE_URL: postgres://token_vault:token_vault@127.0.0.1:5432/token_vault_test
+          AUDIT_ANCHOR_S3_TEST_ENDPOINT: http://localhost:4566
 
   deploy:
     name: Images, compose smoke test, Kubernetes manifests
@@ -181,8 +188,8 @@ jobs:
     env:
       COMPOSE: docker compose -f deploy/compose/docker-compose.yml
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Kubernetes manifests (kustomize, kubeconform, semantic checks)

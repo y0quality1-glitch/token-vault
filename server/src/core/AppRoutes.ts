@@ -30,6 +30,7 @@ export enum APP_ROUTES {
   SLACK_SETTINGS = '/slackSettings',
   ACCESS_REQUEST = '/accessRequest',
   AUDIT_EVENT = '/auditEvent',
+  ALERT = '/alert',
   DEMO = '/demo',
 }
 

@@ -32,7 +32,7 @@ interface NavGroup {
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   to?: string;
-  children?: { label: string; to: string; badge?: 'pendingRequests' | 'reviewsDue' | 'pendingApprovals' | 'pendingSecretApprovals'; end?: boolean; permission?: Permission }[];
+  children?: { label: string; to: string; badge?: 'pendingRequests' | 'reviewsDue' | 'pendingApprovals' | 'pendingSecretApprovals' | 'openAlerts'; end?: boolean; permission?: Permission }[];
   badge?: string;
   /** Shown only to roles with this permission. */
   permission?: Permission;
@@ -93,6 +93,7 @@ const NAV: NavGroup[] = [
       { label: 'Access Logs', to: '/audit/access-logs' },
       { label: 'Sessions', to: '/audit/sessions' },
       { label: 'Security Events', to: '/audit/security-events' },
+      { label: 'Alerts', to: '/audit/alerts', badge: 'openAlerts', permission: PERMISSIONS.AUDIT_READ },
     ],
   },
   {
@@ -108,13 +109,14 @@ const NAV: NavGroup[] = [
       { label: 'Workload identity', to: '/settings/workload-identity' },
       { label: 'Slack approvals', to: '/settings/slack' },
       { label: 'Notifications', to: '/settings/notifications', permission: PERMISSIONS.NOTIFICATION_MANAGE },
+      { label: 'Alerts & SIEM', to: '/settings/alerts', permission: PERMISSIONS.AUDIT_READ },
     ],
   },
 ];
 
 /** Sidebar counts (pending access requests and approvals, grants due for review), refreshed on navigation and every 30 s. */
-function useNavCounts(pathname: string, secrets: boolean): { pendingRequests: number; reviewsDue: number; pendingApprovals: number; pendingSecretApprovals: number } {
-  const [counts, setCounts] = useState({ pendingRequests: 0, reviewsDue: 0, pendingApprovals: 0, pendingSecretApprovals: 0 });
+function useNavCounts(pathname: string, secrets: boolean, audit: boolean): { pendingRequests: number; reviewsDue: number; pendingApprovals: number; pendingSecretApprovals: number; openAlerts: number } {
+  const [counts, setCounts] = useState({ pendingRequests: 0, reviewsDue: 0, pendingApprovals: 0, pendingSecretApprovals: 0, openAlerts: 0 });
   useEffect(() => {
     let cancelled = false;
     const load = () => {
@@ -131,6 +133,11 @@ function useNavCounts(pathname: string, secrets: boolean): { pendingRequests: nu
           .post<{ items: unknown[] }>('/secretAccess/getApprovals', { status: 'PENDING' })
           .then((r) => !cancelled && setCounts((c) => ({ ...c, pendingSecretApprovals: r.items.length })))
           .catch(() => undefined);
+      if (audit)
+        api
+          .post<{ open: number }>('/alert/getall', { status: 'OPEN', limit: 1 })
+          .then((r) => !cancelled && setCounts((c) => ({ ...c, openAlerts: r.open })))
+          .catch(() => undefined);
     };
     void load();
     const t = setInterval(load, 30_000);
@@ -138,14 +145,14 @@ function useNavCounts(pathname: string, secrets: boolean): { pendingRequests: nu
       cancelled = true;
       clearInterval(t);
     };
-  }, [pathname, secrets]);
+  }, [pathname, secrets, audit]);
   return counts;
 }
 
 function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { pathname } = useLocation();
   const { can } = useAuth();
-  const navCounts = useNavCounts(pathname, can(PERMISSIONS.SECRET_READ_METADATA));
+  const navCounts = useNavCounts(pathname, can(PERMISSIONS.SECRET_READ_METADATA), can(PERMISSIONS.AUDIT_READ));
   return (
     <div className="flex h-full flex-col bg-slate-950 text-slate-300">
       <div className="flex h-14 items-center gap-2.5 border-b border-white/10 px-5">
@@ -189,7 +196,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                     <span className="flex items-center justify-between gap-2">
                       {c.label}
                       {c.badge && navCounts[c.badge] > 0 && (
-                        <span className="rounded-full bg-amber-500 px-1.5 text-[10px] font-semibold leading-4 text-white" aria-label={`${navCounts[c.badge]} ${c.badge === 'reviewsDue' ? 'due' : 'pending'}`}>
+                        <span className="rounded-full bg-amber-500 px-1.5 text-[10px] font-semibold leading-4 text-white" aria-label={`${navCounts[c.badge]} ${c.badge === 'reviewsDue' ? 'due' : c.badge === 'openAlerts' ? 'open' : 'pending'}`}>
                           {navCounts[c.badge]}
                         </span>
                       )}
