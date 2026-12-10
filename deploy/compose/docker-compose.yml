@@ -119,6 +119,8 @@ services:
       AUDIT_ANCHOR_S3_ENDPOINT: ${AUDIT_ANCHOR_S3_ENDPOINT:-}
       AUDIT_ANCHOR_S3_LOCK_MODE: ${AUDIT_ANCHOR_S3_LOCK_MODE:-}
       AUDIT_ANCHOR_S3_RETENTION_DAYS: ${AUDIT_ANCHOR_S3_RETENTION_DAYS:-}
+      # Alerts on unusual agent activity (H4c): how often the job runs (default 60000; 0 turns it off).
+      ALERT_INTERVAL_MS: ${ALERT_INTERVAL_MS:-}
     depends_on: { postgres: { condition: service_healthy }, webhook: { condition: service_healthy }, cms-api: { condition: service_healthy } }
     healthcheck:
       <<: *http-health

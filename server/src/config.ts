@@ -213,6 +213,8 @@ export const config = {
   secretJobIntervalMs: Number(process.env.SECRET_JOB_INTERVAL_MS ?? 60_000),
   /** How often pending notifications are sent (default 5 s; 0 = never). */
   notificationIntervalMs: Number(process.env.NOTIFICATION_INTERVAL_MS ?? 5_000),
+  /** Hardening H4c: how often the alert job reads the audit stream (default 1 min; 0 = never). */
+  alertIntervalMs: Number(process.env.ALERT_INTERVAL_MS || 60_000),
   /** Email notifications: SMTP server (smtp:// or smtps:// URL, credentials in the URL) and sender. Unset: email channels fail visibly. */
   smtpUrl: process.env.SMTP_URL ?? '',
   smtpFrom: process.env.SMTP_FROM ?? 'Token Vault <no-reply@token-vault.local>',

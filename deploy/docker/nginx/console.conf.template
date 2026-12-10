@@ -12,6 +12,7 @@ server {
 
   location /api/ { proxy_pass ${API_UPSTREAM}; include /etc/nginx/snippets/proxy.inc; }
   location /agent/v1/ { proxy_pass ${API_UPSTREAM}; include /etc/nginx/snippets/proxy.inc; }
+  location /siem/v1/ { proxy_pass ${API_UPSTREAM}; include /etc/nginx/snippets/proxy.inc; }
   location = /healthz { access_log off; default_type text/plain; return 200 "ok\n"; }
   # Caching via "expires" (not add_header), so the security headers above apply to every location.
   location /assets/ { expires 1y; try_files $uri =404; }

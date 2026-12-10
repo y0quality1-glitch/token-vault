@@ -314,6 +314,16 @@ No `s3:DeleteObject`, no `s3:BypassGovernanceRetention`. Credentials come from t
 
 While a chain doesn't match its last anchor, the job won't anchor it again, and it logs `[anchor] … no longer matches its anchor`. Treat that as an incident: compare with a backup, and keep the anchors.
 
+## Alerts and SIEM export
+
+The control plane watches agent activity for signs of a stolen or misused key (hardening H4c). A job reads each organization's audit stream every minute (`ALERT_INTERVAL_MS`; `0` turns it off): secret reads and refusals from the security events, and requests from the access log. Several instances can run it; an organization is evaluated by one at a time.
+
+- **Rules** are per organization, under **Settings → Alerts & SIEM**: many secrets read in a short time, a new source address, activity outside working hours (set the hours and a time zone first), repeated refusals, and an agent that sets off two of those within an hour. Each can also **pause the agent**; that is off by default, because a false alarm then stops a working agent.
+- **Where alerts go:** **Audit → Alerts**, where people acknowledge and resolve them, and the security events as `alert.raised`. Subscribe a notification channel (email, Slack or a signed webhook, under **Settings → Notifications**) to **Alert** so someone hears about them outside the console.
+- **Addresses:** the *new source address* rule is only as good as the address the control plane sees. Behind a load balancer, set `TRUST_PROXY` (see the checklist below), or every request comes from the balancer.
+- **SIEM export:** add a reader under **Settings → Alerts & SIEM** and give its key to the SIEM's HTTP input. It polls `GET /siem/v1/audit-events` and `/siem/v1/access-requests` through the console's address (the ingress and the console's nginx route `/siem/v1/` like `/agent/v1/`), passing the previous answer's `next_cursor` as `after`. Up to 1000 records per pull, at most 120 pulls a minute per reader. See [API.md](API.md#siem-export-siemv1).
+- **Who can change them:** the Owner and Security Administrators (`alert:manage`), after a recent second factor. With dual control on "Relaxing sign-in rules, alert rules or dual control itself, or adding a SIEM reader", relaxing a rule or adding a reader needs a second person.
+
 ## Staging checklist
 
 - **TLS** at the ingress or load balancer, with `CONSOLE_PUBLIC_URL` set to the console's https URL (OAuth redirects use it).
@@ -321,6 +331,7 @@ While a chain doesn't match its last anchor, the job won't anchor it again, and 
 - **Client addresses:** behind a load balancer or ingress, set `TRUST_PROXY` on the control plane (`1` for one proxy hop, or the proxies' subnets). Otherwise rate limits and the audit log see the balancer's address, and one busy client can hit the shared limit for everyone.
 - **Dual control:** turn it on under **Settings → Security** for production reveals, production grants, workload identities, policy changes, admin roles and security settings. It needs at least two members who can approve (Owner or Security Admin).
 - **Control-plane decisions** required on every webhook (`CONTROL_PLANE_DECISION_KEYS`, see above), with `WEBHOOK_DECISION_KEY` kept apart from the control plane's other secrets.
+- **Alerts:** a notification channel subscribed to **Alert** that someone watches, working hours if your agents keep them, and a SIEM reader if you run a SIEM.
 - **Audit anchors** to S3 with Object Lock in COMPLIANCE mode (`AUDIT_ANCHOR_S3_BUCKET`, see above), and a notification channel subscribed to **Audit anchor** outside the operators' reach.
 - **Databases:** managed PostgreSQL, one database and role per service; for the control plane, an app role and the owner (`DATABASE_URL`, `DATABASE_MIGRATION_URL`, see above), with the start-up log saying row-level security is enforced. Give the webhook its own server, in the customer's environment. Keep backups of the webhook's database together with its `VAULT_ENCRYPTION_KEY`: one is useless without the other.
 - **Secrets** come from your secrets manager (`overlays/external-secrets`). Rotate them with the documented steps in the README (*Rotating keys*), which need no downtime.

@@ -14,6 +14,7 @@ import { config } from './config';
 import { requestLogger } from './middlewares/http.middleware';
 import { registerSlackApprovals } from './services/slackService/slackService.service';
 import { setupSwagger } from './swagger';
+import { SIEM_PATH, siemRouter } from './services/alertService/siem';
 
 /** Admin console API (session cookie + RBAC). */
 export const PATH = '/api/v1';
@@ -67,8 +68,11 @@ export class App {
     // Hardening H3: shared rate limits (database-backed, across instances).
     app.use(PATH, adminRateLimit);
     app.use(AGENT_PATH, agentAuthFailureLimit);
+    app.use(SIEM_PATH, agentAuthFailureLimit);
     app.use(PATH, ...this.admin.map((c) => c.init().router));
     app.use(AGENT_PATH, ...this.agent.map((c) => c.init().router));
+    // Hardening H4c: SIEMs pull the audit stream with a reader key.
+    app.use(SIEM_PATH, siemRouter());
     setupSwagger(app, () => this.routes);
     // Slack button clicks (signed by Slack; Slack's format, no session).
     app.use('/slack', slackInteractionsRouter);

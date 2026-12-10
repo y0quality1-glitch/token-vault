@@ -1,6 +1,6 @@
 # Security: threat model and hardening plan
 
-Status: assessment of the code on `main` (Secret Management phases 1–8), and a hardening phase in progress: **H1a** (two-step sign-in with authenticator apps, step-up, sessions, throttling), **H1b passkeys** and **H2** (decisions the webhook checks), **H3** (dual control and shared rate limits), **H4a** (row-level security and separate database roles) and the CI part of **H5** are done; **H4b** (audit anchoring) is in review; SSO and H4c (alerts) are not started.
+Status: assessment of the code on `main` (Secret Management phases 1–8), and a hardening phase in progress: **H1a** (two-step sign-in with authenticator apps, step-up, sessions, throttling), **H1b passkeys** and **H2** (decisions the webhook checks), **H3** (dual control and shared rate limits), **H4a** (row-level security and separate database roles), **H4b** (audit anchoring) and the CI part of **H5** are done; **H4c** (alerts and SIEM export) is in review; SSO is not started.
 
 ## Summary
 
@@ -74,7 +74,7 @@ The most important boundary is the one between the control plane and the webhook
 | | Session theft (XSS, CSRF) | httpOnly + SameSite=Strict cookie, helmet headers, no CORS, React escaping | Session lasts 8 hours with no idle timeout; no re-authentication before reveals (G1) |
 | **Outside attacker, agent API** | Brute-forcing keys | 192-bit random secrets, scrypt verification | No global rate limit on failed agent authentication (G4) |
 | | Workload token forgery | Asymmetric signatures only, issuer, audience, expiry and lifetime checks, binding match, rate limit per address | JWKS from allow-listed hosts only; private addresses refused |
-| **Stolen agent key** | Reads what the agent may | Grants (fields, versions, source IPs), secret policies, approvals, emergency stop, audit | No alerting on unusual use (G7) |
+| **Stolen agent key** | Reads what the agent may | Grants (fields, versions, source IPs), secret policies, approvals, emergency stop, audit; alerts on bursts, new addresses, off-hours use and refusals, optionally pausing the agent (H4c) | A thief who stays under the thresholds, at the agent's usual address and hours, raises no alert |
 | **Malicious member (insider)** | Owner or Vault Admin reveals values | Role checks; every reveal audited with the reason | One person can reveal any value alone (G6) |
 | | Collusion: a Developer creates an agent and a Security Admin grants it secrets | Separate roles; grants audited | No second-person rule on grants to production secrets (G6) |
 | | Approving their own agent's requests | Blocked: the agent's owner can't approve | — |
@@ -110,7 +110,7 @@ The most important boundary is the one between the control plane and the webhook
 | G6 | One Owner or Vault Admin can reveal any value or grant access alone. *Now: dual control, per organization (H3)* | High | Low | **2** |
 | G3 | Organization isolation only in application code. *Now: row-level security in PostgreSQL, enforced for the app's role (H4a)* | High | Low | **3** |
 | G5 | Audit chain head not anchored outside the database. *Now: the head of each chain is signed and published to an append-only file, S3 with Object Lock and notification channels, and verification checks it (H4b)* | Medium | Low | **3** |
-| G7 | No alerts on unusual access (bursts, new source addresses, off-hours) | Medium | Medium | **3** |
+| G7 | No alerts on unusual access (bursts, new source addresses, off-hours). *Now: alert rules on the audit stream, notifications, optional pausing, and SIEM export (H4c)* | Medium | Medium | **3** |
 | G8 | No dependency, code, secret or container scanning; no external penetration test. *Now: the scanning runs in CI and blocks on high findings (H5); the penetration test remains* | Unknown | — | **1** (before production) |
 
 ## Hardening plan
@@ -170,7 +170,21 @@ Five steps. Each ends like the earlier phases: tests at every level, documentati
   - emergency-stop candidates.
 
   Alerts go through the existing notification channels (email, Slack, signed webhook), and audit events can be exported to a SIEM.
-- **Done when:** a query that forgets the organization filter returns nothing under RLS (test, done); deleting the newest audit records is detected against the anchor (test and e2e, done); an alert fires in e2e.
+
+  *Status: built (H4c).*
+  - **Job:** every minute by default (`ALERT_INTERVAL_MS`), it reads each organization's agent activity since its last run: secret reads and refusals from the security events, and requests from the access log. It re-reads the last two minutes, so records committed late are not missed. A lock per organization, and a unique key per alert, keep several instances and overlapping runs from raising the same alert twice.
+  - **Rules,** per organization under **Settings → Alerts & SIEM**:
+    - *many secrets read in a short time*: 20 different secrets in 5 minutes by default;
+    - *a new source address*: one the agent hasn't used in 30 days, when it used others (an agent's very first address is not news);
+    - *reads outside working hours*: days, hours and a time zone the organization sets; off until it does; one alert per agent and day;
+    - *repeated refusals*: 5 in 10 minutes;
+    - *emergency-stop candidate*: one agent setting off two different rules within an hour; critical; the alert suggests pausing the agent or the emergency stop.
+  - **An alert** is a row people acknowledge and resolve under **Audit → Alerts** (with a count in the sidebar), a chained `alert.raised` security event, and a notification to channels subscribed to **Alert**. Its evidence names secrets, addresses and record ids, never a value.
+  - **Pausing:** each rule can also disable the agent (off by default). People enable it again; the emergency stop stays a human decision.
+  - **Relaxing** a rule (turning it off, a higher threshold, a shorter window, no longer pausing, wider working hours) needs a second person when dual control covers "Relaxing sign-in rules, alert rules or dual control itself, or adding a SIEM reader".
+  - **SIEM export:** `GET /siem/v1/audit-events` and `/siem/v1/access-requests` with a reader key (scrypt-hashed, shown once, revocable), after a cursor (the chain position, so nothing is missed or repeated). Records keep their chain hashes, so the SIEM can check the links. Adding a reader is audited and can need a second person.
+  - **Limits:** rules see agents only, not console users. Detection runs up to a minute behind. A thief who stays under the thresholds, at the agent's usual address and hours, raises nothing. The SIEM gets the records as they are; it can check the links between them but not their signatures, which need the audit key.
+- **Done when:** a query that forgets the organization filter returns nothing under RLS (test, done); deleting the newest audit records is detected against the anchor (test and e2e, done); an alert fires in e2e (done: spec 40).
 
 ### H5. Verification before production (G8)
 

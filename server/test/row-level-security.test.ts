@@ -18,6 +18,7 @@ suite('row-level security (H4a)', () => {
     entities: typeof import('../src/entities');
     migration: typeof import('../src/databases/migrations/1795900000000-RowLevelSecurity');
     anchors: typeof import('../src/databases/migrations/1796000000000-AuditAnchors');
+    alerts: typeof import('../src/databases/migrations/1796100000000-Alerts');
   };
 
   beforeAll(async () => {
@@ -32,6 +33,7 @@ suite('row-level security (H4a)', () => {
       entities: await import('../src/entities'),
       migration: await import('../src/databases/migrations/1795900000000-RowLevelSecurity'),
       anchors: await import('../src/databases/migrations/1796000000000-AuditAnchors'),
+      alerts: await import('../src/databases/migrations/1796100000000-Alerts'),
     };
     await m.client.runMigrations();
     await m.seed.resetDatabase();
@@ -62,7 +64,7 @@ suite('row-level security (H4a)', () => {
        ORDER BY 1`);
     const unprotected = rows.filter((r) => !(r.rls && r.forced && r.policy)).map((r) => r.table);
     expect(unprotected).toEqual(['sessions']);
-    expect(rows.map((r) => r.table).filter((t) => t !== 'sessions')).toEqual([...m.migration.RLS_TABLES, ...m.anchors.AUDIT_ANCHOR_RLS_TABLES].sort());
+    expect(rows.map((r) => r.table).filter((t) => t !== 'sessions')).toEqual([...m.migration.RLS_TABLES, ...m.anchors.AUDIT_ANCHOR_RLS_TABLES, ...m.alerts.ALERT_RLS_TABLES].sort());
   });
 
   it('a query without an organization filter returns only the request organization’s rows', async () => {

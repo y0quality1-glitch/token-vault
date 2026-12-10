@@ -36,7 +36,7 @@ export const DUAL_CONTROL_KINDS = [
   { kind: 'workload_identity', label: 'Adding, changing or removing a workload identity' },
   { kind: 'weaken_policy', label: 'Disabling, deleting or weakening a deny or approval policy' },
   { kind: 'admin_roles', label: 'Giving someone an administrative role' },
-  { kind: 'security_settings', label: 'Relaxing sign-in rules or dual control itself' },
+  { kind: 'security_settings', label: 'Relaxing sign-in rules, alert rules or dual control itself, or adding a SIEM reader' },
 ] as const;
 export type DualControlKind = (typeof DUAL_CONTROL_KINDS)[number]['kind'];
 

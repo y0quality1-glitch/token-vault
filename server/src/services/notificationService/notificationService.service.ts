@@ -2,6 +2,7 @@ import { createHmac, randomBytes } from 'node:crypto';
 import { In } from 'typeorm';
 import nodemailer from 'nodemailer';
 import {
+  ALERT_RULE_LABELS,
   SECRET_NOTIFICATION_EVENT_LABELS,
   type AuditAnchor,
   type AuditEvent,
@@ -14,7 +15,7 @@ import {
 import { config } from '../../config';
 import { db, transaction, type Executor } from '../../databases/client';
 import type { SaveNotificationChannelDto } from '../../databases/repository/secret/secretLifecycle.dto';
-import { NotificationChannelEntity, NotificationDeliveryEntity, OrganizationEntity, SecretEntity } from '../../entities';
+import { NotificationChannelEntity, NotificationDeliveryEntity, OrganizationEntity, SecretEntity, type AlertEntity } from '../../entities';
 import { HttpError, badRequest, notFound } from '../../lib/errors';
 import { newId } from '../../lib/ids';
 import { open, seal } from '../../lib/secret-box';
@@ -123,6 +124,32 @@ export async function enqueueAnchorNotifications(a: AuditAnchor, ex: Executor = 
     channels.map((c) => {
       const id = newId('ndel');
       return { id, organizationId: a.org, channelId: c.id, event: 'audit.anchored' as const, secretId: null, payload: { id, ...payload }, status: 'PENDING' as const, attempts: 0, lastError: null, nextAttemptAt: t, createdAt: t, deliveredAt: null };
+    }),
+  );
+  return channels.length;
+}
+
+/**
+ * Hardening H4c: an alert goes to the channels that chose "Alert" (whatever their secret scope: an
+ * alert is about an agent, not one secret). Never a secret value: the rule, the agent, what happened.
+ */
+export async function enqueueAlertNotifications(a: AlertEntity, orgName: string, ex: Executor = db): Promise<number> {
+  const channels = (await ex.findBy(NotificationChannelEntity, { organizationId: a.organizationId, enabled: true })).filter((c) => c.events.includes('alert.raised'));
+  if (!channels.length) return 0;
+  const payload: Omit<SecretNotificationPayload, 'id'> = {
+    event: 'alert.raised',
+    occurredAt: a.createdAt,
+    organization: { id: a.organizationId, name: orgName },
+    secret: null,
+    details: { alert: a.title, severity: a.severity, rule: ALERT_RULE_LABELS[a.rule], agent: a.subjectName, agentId: a.subjectId, agentPaused: a.agentPaused, detail: a.detail, alertId: a.id },
+    consoleUrl: `${config.consolePublicUrl}/audit/alerts?alert=${encodeURIComponent(a.id)}`,
+  };
+  const t = now();
+  await ex.insert(
+    NotificationDeliveryEntity,
+    channels.map((c) => {
+      const id = newId('ndel');
+      return { id, organizationId: a.organizationId, channelId: c.id, event: 'alert.raised' as const, secretId: null, payload: { id, ...payload }, status: 'PENDING' as const, attempts: 0, lastError: null, nextAttemptAt: t, createdAt: t, deliveredAt: null };
     }),
   );
   return channels.length;
