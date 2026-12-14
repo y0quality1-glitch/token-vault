@@ -1,13 +1,19 @@
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { APP_ROUTES } from '../../core/AppRoutes';
 import { ChangePasswordDto, ForgotPasswordDto, LoginDto, MfaCodeDto, MfaVerifyDto, PasskeyIdDto, PasskeyRegisterDto, PasskeyRenameDto, SelectOrganizationDto, SessionIdDto } from '../../databases/repository/auth/auth.dto';
 import { HttpError } from '../../lib/errors';
 import { normalizeIp } from '../../lib/net';
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server';
-import { clearSessionCookie, requireRecentMfa, requireSession, requireSessionForMfa, sessionToken, setSessionCookie } from '../../middlewares/auth.middleware';
+import { config } from '../../config';
+import { clearSessionCookie, readCookie, requireCredentialControl, requireRecentMfa, requireSession, requireSessionForMfa, sessionToken, setSessionCookie } from '../../middlewares/auth.middleware';
+import { SSO_COOKIE, SSO_LOGIN_TTL_MS, SsoFailure, completeSso, startSsoLogin, startSsoStepUp } from '../../services/authService/sso';
 import { validationMiddleware } from '../../middlewares/validation.middleware';
 import AuthService, { sessionInfo } from '../../services/authService/authService.service';
 import { BaseController } from '../baseController';
+
+const SSO_COOKIE_PATH = '/api/v1/auth/sso';
+/** Ties a pending single sign-on to this browser. Lax: the provider's redirect back is a cross-site navigation. */
+const setSsoCookie = (res: Response, token: string) => res.cookie(SSO_COOKIE, token, { httpOnly: true, sameSite: 'lax', secure: config.cookieSecure, maxAge: SSO_LOGIN_TTL_MS, path: SSO_COOKIE_PATH });
 
 const meta = (req: Request) => ({ ip: normalizeIp(req.ip), userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : undefined });
 
@@ -31,6 +37,12 @@ const meta = (req: Request) => ({ ip: normalizeIp(req.ip), userAgent: typeof req
  *   POST /sessions               the user's console sessions
  *   POST /sessions/revoke        `{id}` · POST /sessions/revokeOthers
  *   POST /changePassword         `{currentPassword, newPassword}`; other sessions end
+ *   POST /sso/start              `{email, organization?}` single sign-on (H1c): `{redirectUrl}` to the provider
+ *   GET  /sso/callback           the provider sends the browser back here; redirects to the console
+ *   POST /sso/stepUp             confirm a sensitive action by signing in with the provider again (`{redirectUrl}`)
+ *
+ * Password and second-factor changes are refused for a session from single sign-on, unless that
+ * connection created the account (403 SSO_SESSION_CREDENTIALS).
  */
 export class AuthController extends BaseController {
   constructor(private readonly service = new AuthService()) {
@@ -63,34 +75,60 @@ export class AuthController extends BaseController {
     };
     this.route('post', '/mfa/passkey/options', [requireSessionForMfa], (req) => this.service.passkeyAuthenticationOptions(req.ctx!));
     this.route('post', '/mfa/passkeys', [requireSessionForMfa], (req) => this.service.passkeys(req.ctx!));
-    this.route('post', '/mfa/passkey/registerOptions', [requireSessionForMfa, requireRecentMfa], (req) => {
+    this.route('post', '/mfa/passkey/registerOptions', [requireSessionForMfa, requireCredentialControl, requireRecentMfa], (req) => {
       complete(req);
       return this.service.passkeyRegistrationOptions(req.ctx!);
     });
-    this.route('post', '/mfa/passkey/register', [requireSessionForMfa, requireRecentMfa, validationMiddleware(PasskeyRegisterDto)], (req) => {
+    this.route('post', '/mfa/passkey/register', [requireSessionForMfa, requireCredentialControl, requireRecentMfa, validationMiddleware(PasskeyRegisterDto)], (req) => {
       complete(req);
       const b = req.body as PasskeyRegisterDto;
       return this.service.registerPasskey(req.ctx!, b.response as unknown as RegistrationResponseJSON, b.name ?? '');
     });
     this.route('post', '/mfa/passkey/rename', [requireSession, validationMiddleware(PasskeyRenameDto)], (req) => this.service.renamePasskey(req.ctx!, (req.body as PasskeyRenameDto).id, (req.body as PasskeyRenameDto).name));
-    this.route('post', '/mfa/passkey/remove', [requireSession, requireRecentMfa, validationMiddleware(PasskeyIdDto)], (req) => this.service.removePasskey(req.ctx!, (req.body as PasskeyIdDto).id));
-    this.route('post', '/mfa/totp/remove', [requireSession, requireRecentMfa], (req) => this.service.removeTotp(req.ctx!));
-    this.route('post', '/mfa/totp/start', [requireSessionForMfa, requireRecentMfa], (req) => {
+    this.route('post', '/mfa/passkey/remove', [requireSession, requireCredentialControl, requireRecentMfa, validationMiddleware(PasskeyIdDto)], (req) => this.service.removePasskey(req.ctx!, (req.body as PasskeyIdDto).id));
+    this.route('post', '/mfa/totp/remove', [requireSession, requireCredentialControl, requireRecentMfa], (req) => this.service.removeTotp(req.ctx!));
+    this.route('post', '/mfa/totp/start', [requireSessionForMfa, requireCredentialControl, requireRecentMfa], (req) => {
       // A pending sign-in can't replace an existing factor: only enrollment, or a complete session.
       if (req.ctx!.session.mfaPending) throw new HttpError(401, 'MFA_REQUIRED', 'Enter your current code first');
       return this.service.startTotp(req.ctx!);
     });
-    this.route('post', '/mfa/totp/confirm', [requireSessionForMfa, requireRecentMfa, validationMiddleware(MfaCodeDto)], (req) => {
+    this.route('post', '/mfa/totp/confirm', [requireSessionForMfa, requireCredentialControl, requireRecentMfa, validationMiddleware(MfaCodeDto)], (req) => {
       if (req.ctx!.session.mfaPending) throw new HttpError(401, 'MFA_REQUIRED', 'Enter your current code first');
       return this.service.confirmTotp(req.ctx!, (req.body as MfaCodeDto).code);
     });
-    this.route('post', '/mfa/disable', [requireSession, validationMiddleware(MfaCodeDto)], (req) => this.service.disableMfa(req.ctx!, (req.body as MfaCodeDto).code));
-    this.route('post', '/mfa/recoveryCodes', [requireSession, validationMiddleware(MfaCodeDto)], (req) => this.service.regenerateRecoveryCodes(req.ctx!, (req.body as MfaCodeDto).code));
+    this.route('post', '/mfa/disable', [requireSession, requireCredentialControl, validationMiddleware(MfaCodeDto)], (req) => this.service.disableMfa(req.ctx!, (req.body as MfaCodeDto).code));
+    this.route('post', '/mfa/recoveryCodes', [requireSession, requireCredentialControl, validationMiddleware(MfaCodeDto)], (req) => this.service.regenerateRecoveryCodes(req.ctx!, (req.body as MfaCodeDto).code));
 
     this.route('post', '/sessions', [requireSessionForMfa], (req) => this.service.listSessions(req.ctx!));
     this.route('post', '/sessions/revoke', [requireSession, validationMiddleware(SessionIdDto)], (req) => this.service.revokeSession(req.ctx!, (req.body as SessionIdDto).id));
     this.route('post', '/sessions/revokeOthers', [requireSession], (req) => this.service.revokeOtherSessions(req.ctx!));
-    this.route('post', '/changePassword', [requireSession, validationMiddleware(ChangePasswordDto)], (req) => {
+    this.route('post', '/sso/start', [], async (req, res) => {
+      const { redirectUrl, browserToken } = await startSsoLogin(req.body ?? {});
+      setSsoCookie(res, browserToken);
+      return { redirectUrl };
+    });
+    this.route('post', '/sso/stepUp', [requireSession], async (req, res) => {
+      const { redirectUrl, browserToken } = await startSsoStepUp(req.ctx!);
+      setSsoCookie(res, browserToken);
+      return { redirectUrl };
+    });
+    // The browser arrives from the provider: always a redirect to the console, never JSON.
+    this.route('get', '/sso/callback', [], async (req, res) => {
+      res.clearCookie(SSO_COOKIE, { path: SSO_COOKIE_PATH });
+      res.setHeader('cache-control', 'no-store');
+      res.setHeader('referrer-policy', 'no-referrer');
+      try {
+        const out = await completeSso(req.query as Record<string, unknown>, readCookie(req, SSO_COOKIE), meta(req));
+        if (out.purpose === 'step_up') return res.redirect(302, '/sso/done');
+        setSessionCookie(res, out.token);
+        return res.redirect(302, '/login');
+      } catch (e) {
+        if (e instanceof SsoFailure) return res.redirect(302, `${e.purpose === 'step_up' ? '/sso/done' : '/login'}?sso_error=${encodeURIComponent(e.code)}`);
+        console.error('[api] single sign-on callback failed', e);
+        return res.redirect(302, '/login?sso_error=provider');
+      }
+    });
+    this.route('post', '/changePassword', [requireSession, requireCredentialControl, validationMiddleware(ChangePasswordDto)], (req) => {
       const b = req.body as ChangePasswordDto;
       return this.service.changePassword(req.ctx!, b.currentPassword, b.newPassword);
     });

@@ -15,7 +15,7 @@ export async function findOrganizationBySlug(slug: string, ex: Executor = db): P
   return oneBy(ex, OrganizationEntity, { slug });
 }
 
-export async function updateOrganization(id: string, patch: Partial<Pick<Organization, 'name' | 'environment' | 'updatedAt' | 'emergencyStoppedAt' | 'emergencyStoppedBy' | 'emergencyStopReason' | 'mfaRequirement' | 'sessionIdleMinutes' | 'dualControl'>>, ex: Executor = db) {
+export async function updateOrganization(id: string, patch: Partial<Pick<Organization, 'name' | 'environment' | 'updatedAt' | 'emergencyStoppedAt' | 'emergencyStoppedBy' | 'emergencyStopReason' | 'mfaRequirement' | 'sessionIdleMinutes' | 'dualControl' | 'ssoOnly'>>, ex: Executor = db) {
   return updateRow(ex, OrganizationEntity, { id }, patch);
 }
 
@@ -44,15 +44,15 @@ export async function userNames(ids: string[], ex: Executor = db): Promise<Map<s
 // ---------------------------------------------------------------- memberships
 /** A user's own memberships, in every organization (sign-in, the organization picker): runs as the system (H4a). */
 export async function membershipsForUser(userId: string, ex: Executor = db): Promise<OrganizationMembership[]> {
-  const rows: { id: string; organization_id: string; organization_name: string; organization_slug: string; role: Role }[] = await asSystem("a user's own memberships", () =>
+  const rows: { id: string; organization_id: string; organization_name: string; organization_slug: string; role: Role; sso_only: boolean }[] = await asSystem("a user's own memberships", () =>
     ex.query(
-      `SELECT m.id, o.id AS organization_id, o.name AS organization_name, o.slug AS organization_slug, m.role
+      `SELECT m.id, o.id AS organization_id, o.name AS organization_name, o.slug AS organization_slug, m.role, o.sso_only
          FROM organization_members m JOIN organizations o ON o.id = m.organization_id
         WHERE m.user_id = $1 ORDER BY o.name`,
       [userId],
     ),
   );
-  return rows.map((r) => ({ id: r.id, organizationId: r.organization_id, organizationName: r.organization_name, organizationSlug: r.organization_slug, role: r.role }));
+  return rows.map((r) => ({ id: r.id, organizationId: r.organization_id, organizationName: r.organization_name, organizationSlug: r.organization_slug, role: r.role, ssoOnly: r.sso_only }));
 }
 
 export async function getMembership(userId: string, organizationId: string, ex: Executor = db): Promise<MemberRecord | null> {

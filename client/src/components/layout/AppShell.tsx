@@ -101,6 +101,7 @@ const NAV: NavGroup[] = [
     icon: Settings,
     children: [
       { label: 'Security', to: '/settings/security' },
+      { label: 'Single sign-on', to: '/settings/sso' },
       { label: 'Admin approvals', to: '/settings/admin-approvals' },
       { label: 'Organization', to: '/settings/organization' },
       { label: 'Members & Roles', to: '/settings/members' },

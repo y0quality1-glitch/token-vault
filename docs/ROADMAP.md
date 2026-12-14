@@ -62,7 +62,7 @@ These don't set Token Vault apart from HashiCorp, but enterprise customers won't
 
 1. **A separate signing secret for each webhook.** The control plane signs requests to every webhook with one secret, `WEBHOOK_SIGNING_SECRET` ([server/src/config.ts](../server/src/config.ts)). The `webhooks.signing_secret_ref` column already exists, but every row points to the environment secret. Generate a secret at registration, store it encrypted, and sign each request with that webhook's own secret.
 2. **Shared state in Redis.** Rate limits and idempotency are kept in each process, so several control plane instances (needed for high availability) give inconsistent results.
-3. **SSO for the admin console** (OIDC).
+3. **SSO for the admin console** (OIDC). *Built in hardening H1c (see [SECURITY.md](SECURITY.md#h1-people-mfa-sso-and-sessions-g1-g4)); SAML and SCIM are not.*
 4. **Row-level security in Postgres**, so organizations stay isolated even if a query forgets to filter by organization.
 5. **A second real provider in live mode** (for example Slack, defined in the CMS), to show that providers can be added as data, without code changes.
 6. **Rotation of `AUDIT_SIGNING_KEY`.** Today the key can't be changed without breaking verification of existing audit records.

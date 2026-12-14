@@ -158,6 +158,11 @@ export const config = {
     .filter(Boolean),
   /** Allow JWKS hosts that resolve to private or loopback addresses (development and tests only). */
   workloadJwksAllowPrivate: process.env.WORKLOAD_JWKS_ALLOW_PRIVATE === 'true',
+  /**
+   * Hardening H1c: allow single sign-on issuers over http:// and on private or loopback addresses
+   * (development and tests only; an identity provider on the internal network needs it too).
+   */
+  ssoAllowPrivate: process.env.SSO_ALLOW_PRIVATE === 'true',
   /** Workload logins accepted per source address and minute. */
   workloadLoginRatePerMinute: Number(process.env.WORKLOAD_LOGIN_RATE_PER_MINUTE ?? 60),
   /** Hardening H3: admin API requests per source address and minute (0 = off). Counted in the database, across instances. */

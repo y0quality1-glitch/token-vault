@@ -24,6 +24,8 @@ export interface Organization {
   sessionIdleMinutes?: number;
   /** Sensitive admin actions that need a second person's approval (hardening H3). */
   dualControl?: DualControlKind[];
+  /** Hardening H1c: members sign in through the organization's single sign-on (Owners keep their password as a break-glass path). */
+  ssoOnly?: boolean;
 }
 
 /**
@@ -36,7 +38,7 @@ export const DUAL_CONTROL_KINDS = [
   { kind: 'workload_identity', label: 'Adding, changing or removing a workload identity' },
   { kind: 'weaken_policy', label: 'Disabling, deleting or weakening a deny or approval policy' },
   { kind: 'admin_roles', label: 'Giving someone an administrative role' },
-  { kind: 'security_settings', label: 'Relaxing sign-in rules, alert rules or dual control itself, or adding a SIEM reader' },
+  { kind: 'security_settings', label: 'Relaxing sign-in rules, single sign-on, alert rules or dual control itself, or adding a SIEM reader' },
 ] as const;
 export type DualControlKind = (typeof DUAL_CONTROL_KINDS)[number]['kind'];
 
@@ -80,6 +82,8 @@ export interface OrganizationMembership {
   organizationName: string;
   organizationSlug: string;
   role: Role;
+  /** Hardening H1c: members sign in to this organization with single sign-on (Owners may still use a password). */
+  ssoOnly?: boolean;
 }
 
 export interface Member {
@@ -100,6 +104,13 @@ export interface SessionInfo {
   permissions: string[];
   /** Second factor of this session: enrolled, whether it must still be entered, whether enrollment is required, and when it was last entered. */
   mfa?: { enrolled: boolean; pending: boolean; enrollmentRequired: boolean; verifiedAt: ISODate | null; recoveryCodesLeft: number; methods?: { totp: boolean; passkeys: number } };
+  /**
+   * Hardening H1c: set when this session came from single sign-on. It stays in that organization,
+   * and the account's password and second factors can't be changed from it (`manageCredentials`:
+   * except for an account the same connection created). `idpMfa`: the provider's multi-factor
+   * sign-in counts as the second factor (step-up signs in with the provider again).
+   */
+  sso?: { organizationId: string; manageCredentials: boolean; idpMfa: boolean } | null;
 }
 
 /** A passkey of the signed-in user (Settings → Security). Never the key itself. */

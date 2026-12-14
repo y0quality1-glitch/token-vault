@@ -14,6 +14,7 @@ import { DualControlRateLimits1795800000000 } from './migrations/1795800000000-D
 import { RowLevelSecurity1795900000000 } from './migrations/1795900000000-RowLevelSecurity';
 import { AuditAnchors1796000000000 } from './migrations/1796000000000-AuditAnchors';
 import { Alerts1796100000000 } from './migrations/1796100000000-Alerts';
+import { Sso1796200000000 } from './migrations/1796200000000-Sso';
 
 /**
  * TypeORM DataSource (template: databases/dataSource.ts). Every entity and migration is listed
@@ -29,7 +30,7 @@ export const getPostgresConnection = (owner = false) =>
     ...(owner ? { url: config.databaseMigrationUrl! } : config.databaseReadUrl ? { replication: { master: { url: config.databaseUrl }, slaves: [{ url: config.databaseReadUrl }] } } : { url: config.databaseUrl }),
     ssl: config.databaseSsl ? { rejectUnauthorized: true } : false,
     entities: ENTITIES,
-    migrations: [Baseline1730000000000, Secrets1795000000000, SecretAccess1795100000000, SecretLifecycle1795200000000, SecretProviders1795300000000, SecretKeysCertificates1795400000000, SecretPoliciesWorkloadIdentity1795500000000, ConsoleMfaSessions1795600000000, ConsolePasskeys1795700000000, DualControlRateLimits1795800000000, RowLevelSecurity1795900000000, AuditAnchors1796000000000, Alerts1796100000000],
+    migrations: [Baseline1730000000000, Secrets1795000000000, SecretAccess1795100000000, SecretLifecycle1795200000000, SecretProviders1795300000000, SecretKeysCertificates1795400000000, SecretPoliciesWorkloadIdentity1795500000000, ConsoleMfaSessions1795600000000, ConsolePasskeys1795700000000, DualControlRateLimits1795800000000, RowLevelSecurity1795900000000, AuditAnchors1796000000000, Alerts1796100000000, Sso1796200000000],
     migrationsTableName: 'tv_migrations',
     synchronize: false,
     logging: false,

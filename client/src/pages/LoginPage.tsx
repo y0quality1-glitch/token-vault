@@ -1,9 +1,10 @@
 import { Fingerprint } from 'lucide-react';
 import { passkeyAssertion, passkeysSupported } from '@/lib/passkeys';
 import { useState, type FormEvent } from 'react';
-import { Navigate, useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { Bot, KeyRound, Lock, ShieldCheck } from 'lucide-react';
-import { ROLE_LABELS, type Role } from '@token-vault/shared';
+import { ROLE_LABELS, SSO_ERRORS, type Role } from '@token-vault/shared';
+import { startSso } from '@/lib/sso';
 import { useAuth } from '@/context/AuthContext';
 import { ApiError, api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
@@ -31,9 +32,31 @@ export function LoginPage() {
   const [pending, setPending] = useState(false);
   const [forgotOpen, setForgotOpen] = useState(false);
   const [forgotMsg, setForgotMsg] = useState<string | null>(null);
+  // Hardening H1c: single sign-on. The provider's answer comes back as ?sso_error=<code> when it failed.
+  const [params] = useSearchParams();
+  const ssoError = params.get('sso_error');
+  const [ssoOrg, setSsoOrg] = useState<string | null>(null);
+  const [ssoPending, setSsoPending] = useState(false);
 
   if (!loading && session && !session.mfa?.pending) return <Navigate to={session.currentOrganization ? '/' : '/select-org'} replace />;
   const needCode = !!session?.mfa?.pending;
+
+  async function onSso() {
+    setFormError(null);
+    if (!/^\S+@\S+\.\S+$/.test(email)) {
+      setErrors({ email: 'Enter your work email address' });
+      return;
+    }
+    setErrors({});
+    setSsoPending(true);
+    try {
+      await startSso(email, ssoOrg ?? undefined);
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'SSO_ORGANIZATION_REQUIRED') setSsoOrg('');
+      setFormError(err instanceof ApiError ? err.message : 'Single sign-on could not start');
+      setSsoPending(false);
+    }
+  }
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -158,7 +181,7 @@ export function LoginPage() {
             </form>
           ) : (
           <form onSubmit={onSubmit} className="mt-6 space-y-4" noValidate>
-            {formError && <Callout tone="danger">{formError}</Callout>}
+            {formError ? <Callout tone="danger">{formError}</Callout> : ssoError && <Callout tone="danger" title="Single sign-on did not work">{SSO_ERRORS[ssoError] ?? SSO_ERRORS.provider}</Callout>}
             <Field label="Email" htmlFor="email" error={errors.email}>
               <Input id="email" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} invalid={!!errors.email} placeholder="you@company.com" />
             </Field>
@@ -172,6 +195,17 @@ export function LoginPage() {
             </div>
             <Button type="submit" className="w-full" size="lg" loading={pending}>
               Sign in
+            </Button>
+            <div className="flex items-center gap-3 text-xs text-slate-400">
+              <span className="h-px flex-1 bg-slate-200" /> or <span className="h-px flex-1 bg-slate-200" />
+            </div>
+            {ssoOrg !== null && (
+              <Field label="Organization sign-in name" htmlFor="sso-org" hint="Ask your administrator (e.g. acme-corp).">
+                <Input id="sso-org" value={ssoOrg} onChange={(e) => setSsoOrg(e.target.value)} />
+              </Field>
+            )}
+            <Button type="button" variant="outline" className="w-full" size="lg" loading={ssoPending} onClick={() => void onSso()} data-testid="sso-sign-in">
+              <KeyRound className="h-4 w-4" /> Use single sign-on
             </Button>
           </form>
           )}

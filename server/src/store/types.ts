@@ -13,6 +13,7 @@ export interface UserRecord extends User {
   mfaLastStep?: number | null;
   mfaRecoveryCodes?: { hash: string; usedAt: string | null }[];
   passwordChangedAt?: string | null;
+  ssoConnectionId?: string | null;
 }
 
 export interface MemberRecord {
@@ -37,6 +38,8 @@ export interface SessionRecord {
   userAgent?: string | null;
   webauthnChallenge?: string | null;
   webauthnChallengeExpiresAt?: string | null;
+  ssoConnectionId?: string | null;
+  ssoIdpMfa?: boolean;
 }
 
 export type WebhookRecord = Webhook;

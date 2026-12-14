@@ -16,7 +16,7 @@ export async function createSession(
   userId: string,
   organizationId: string | null,
   ttlMs: number,
-  extra: { mfaPending?: boolean; sourceIp?: string | null; userAgent?: string | null } = {},
+  extra: { mfaPending?: boolean; sourceIp?: string | null; userAgent?: string | null; ssoConnectionId?: string | null; ssoIdpMfa?: boolean } = {},
   ex: Executor = db,
 ): Promise<SessionRecord> {
   const now = new Date();
@@ -24,7 +24,7 @@ export async function createSession(
   return insertRow(
     ex,
     UserLoginsEntity,
-    { tokenHash, id: tokenHash.slice(0, 16), userId, organizationId, createdAt: now.toISOString(), expiresAt: new Date(now.getTime() + ttlMs).toISOString(), mfaPending: extra.mfaPending ?? false, mfaVerifiedAt: null, lastSeenAt: now.toISOString(), sourceIp: extra.sourceIp ?? null, userAgent: extra.userAgent?.slice(0, 300) ?? null },
+    { tokenHash, id: tokenHash.slice(0, 16), userId, organizationId, createdAt: now.toISOString(), expiresAt: new Date(now.getTime() + ttlMs).toISOString(), mfaPending: extra.mfaPending ?? false, mfaVerifiedAt: extra.ssoIdpMfa ? now.toISOString() : null, lastSeenAt: now.toISOString(), sourceIp: extra.sourceIp ?? null, userAgent: extra.userAgent?.slice(0, 300) ?? null, ssoConnectionId: extra.ssoConnectionId ?? null, ssoIdpMfa: extra.ssoIdpMfa ?? false },
     { tokenHash },
   );
 }
@@ -53,6 +53,11 @@ export async function deleteOtherSessions(userId: string, keepTokenHash: string 
   const q = ex.createQueryBuilder().delete().from(UserLoginsEntity).where('user_id = :userId', { userId });
   if (keepTokenHash) q.andWhere('token_hash <> :keep', { keep: keepTokenHash });
   return (await q.execute()).affected ?? 0;
+}
+
+/** Hardening H1c: ends every session that came from a single sign-on connection (it was changed or removed). */
+export async function deleteSsoSessions(connectionId: string, ex: Executor = db): Promise<number> {
+  return (await ex.delete(UserLoginsEntity, { ssoConnectionId: connectionId })).affected ?? 0;
 }
 
 export async function deleteSessionByHash(tokenHash: string, ex: Executor = db) {

@@ -129,8 +129,20 @@ export default defineConfig({
         VAULT_ENCRYPTION_KEY: '',
         // Slack approvals talk to a stand-in Slack started by 28-slack-approvals.spec.ts.
         SLACK_API_URL: 'http://127.0.0.1:4900',
+        // Single sign-on (H1c): spec 41 signs in through the stand-in provider on 127.0.0.1:4300 over http.
+        SSO_ALLOW_PRIVATE: 'true',
         ...cmsCatalog,
       },
+    },
+    {
+      // A stand-in OpenID Connect provider for single sign-on (spec 41).
+      name: 'mock-oidc',
+      command: `node scripts/mock-oidc-provider.mjs 2>&1 | tee "${LOG_DIR}/mock-oidc.log"`,
+      cwd: root,
+      url: 'http://127.0.0.1:4300/healthz',
+      reuseExistingServer: false,
+      timeout: 30_000,
+      env: { PORT: '4300' },
     },
     {
       name: 'cms-api',

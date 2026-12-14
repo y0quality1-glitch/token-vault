@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Fingerprint, ShieldCheck } from 'lucide-react';
 import { passkeyAssertion, passkeysSupported } from '@/lib/passkeys';
+import { ssoStepUp } from '@/lib/sso';
 import { useAuth } from '@/context/AuthContext';
 import { ApiError, setStepUpHandler } from '@/lib/api';
 import { Button } from '@/components/ui/button';
@@ -13,7 +14,10 @@ import { Dialog } from '@/components/ui/dialog';
  * here; the user enters a code, and the action is retried. Cancelling leaves the action refused.
  */
 export function StepUpDialog() {
-  const { verifyMfa, session } = useAuth();
+  const { verifyMfa, session, refresh } = useAuth();
+  // Hardening H1c: the identity provider's sign-in was the second factor; without one here, it is the only way.
+  const viaIdp = !!session?.sso?.idpMfa;
+  const local = !!session?.mfa?.enrolled;
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState('');
   const [code, setCode] = useState('');
@@ -76,7 +80,29 @@ export function StepUpDialog() {
               <Fingerprint className="h-4 w-4" /> Use a passkey
             </Button>
           )}
-          <Button
+          {viaIdp && (
+            <Button
+              variant={local ? 'outline' : undefined}
+              loading={busy}
+              data-testid="step-up-sso"
+              onClick={async () => {
+                setBusy(true);
+                setError(null);
+                try {
+                  await ssoStepUp();
+                  await refresh();
+                  finish(true);
+                } catch (e) {
+                  setError(e instanceof Error ? e.message : 'The identity provider did not confirm');
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              <ShieldCheck className="h-4 w-4" /> Confirm with your identity provider
+            </Button>
+          )}
+          {local && <Button
             loading={busy}
             disabled={!code.trim()}
             onClick={async () => {
@@ -94,16 +120,22 @@ export function StepUpDialog() {
             }}
           >
             Confirm
-          </Button>
+          </Button>}
         </>
       }
     >
       <div className="space-y-3">
         {error && <Callout tone="danger">{error}</Callout>}
-        <Field label="Code from your authenticator app (or a recovery code)" htmlFor="step-up-code">
-          <Input id="step-up-code" autoFocus autoComplete="one-time-code" className="font-mono tracking-widest" value={code} onChange={(e) => setCode(e.target.value)} placeholder="123456" />
-        </Field>
-        <p className="text-xs text-slate-500">Sensitive actions (revealing or exporting values, granting secrets, changing roles or trusted identities) need a code entered within the last 5 minutes.</p>
+        {local && (
+          <Field label="Code from your authenticator app (or a recovery code)" htmlFor="step-up-code">
+            <Input id="step-up-code" autoFocus autoComplete="one-time-code" className="font-mono tracking-widest" value={code} onChange={(e) => setCode(e.target.value)} placeholder="123456" />
+          </Field>
+        )}
+        <p className="text-xs text-slate-500">
+          {local
+            ? 'Sensitive actions (revealing or exporting values, granting secrets, changing roles or trusted identities) need a code entered within the last 5 minutes.'
+            : 'Sensitive actions need a sign-in with your identity provider within the last 5 minutes. A window opens for it.'}
+        </p>
       </div>
     </Dialog>
   );

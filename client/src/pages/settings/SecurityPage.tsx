@@ -34,10 +34,19 @@ export function SecurityPage() {
           {session.currentOrganization?.name ?? 'Your organization'} requires an authenticator app for your role. Until it is set up, the rest of the console is closed.
         </Callout>
       )}
-      <div className="grid gap-6 xl:grid-cols-2">
-        <TwoStepCard />
-        <PasswordCard />
-      </div>
+      {session.sso && (
+        <Callout tone="info" title="Signed in with single sign-on">
+          {session.sso.manageCredentials
+            ? 'Your account was created by single sign-on: it has no password here. You can add your own second factor below.'
+            : `This session came from ${session.currentOrganization?.name ?? 'your organization'}’s identity provider. To change your password or second factors, sign out and sign in with your password.`}
+        </Callout>
+      )}
+      {(!session.sso || session.sso.manageCredentials) && (
+        <div className="grid gap-6 xl:grid-cols-2">
+          <TwoStepCard />
+          {!session.sso && <PasswordCard />}
+        </div>
+      )}
       <SessionsCard />
       {can(PERMISSIONS.ORG_MANAGE) && session.currentOrganization && <OrganizationPolicyCard org={session.currentOrganization} />}
     </div>
@@ -485,7 +494,7 @@ function OrganizationPolicyCard({ org }: { org: Organization }) {
           {DUAL_CONTROL_KINDS.map((k) => (
             <Checkbox key={k.kind} checked={f.dualControl.includes(k.kind)} onChange={(v) => setF({ ...f, dualControl: v ? [...f.dualControl, k.kind] : f.dualControl.filter((x) => x !== k.kind) })} label={k.label} />
           ))}
-          <p className="text-xs text-slate-500">Turning dual control off, or relaxing sign-in rules, needs a second person too when "Relaxing sign-in rules, alert rules or dual control itself, or adding a SIEM reader" is on.</p>
+          <p className="text-xs text-slate-500">Turning dual control off, or relaxing sign-in rules, needs a second person too when "Relaxing sign-in rules, single sign-on, alert rules or dual control itself, or adding a SIEM reader" is on.</p>
         </fieldset>
         <Button
           loading={save.pending}

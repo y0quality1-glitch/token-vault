@@ -41,6 +41,10 @@ export class UserEntity extends BaseEntity {
   @Column({ name: 'mfa_recovery_codes', type: 'jsonb', default: () => "'[]'::jsonb" })
   mfaRecoveryCodes!: { hash: string; usedAt: string | null }[];
 
+  /** Hardening H1c: the single sign-on connection that created this account (no usable password). */
+  @Column({ name: 'sso_connection_id', type: 'text', nullable: true })
+  ssoConnectionId!: string | null;
+
   @tsColumn('password_changed_at', true)
   passwordChangedAt!: string | null;
 }
