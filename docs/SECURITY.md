@@ -1,6 +1,6 @@
 # Security: threat model and hardening plan
 
-Status: assessment of the code on `main` (Secret Management phases 1–8), and a hardening phase in progress: **H1a** (two-step sign-in with authenticator apps, step-up, sessions, throttling), **H1b passkeys** and **H2** (decisions the webhook checks), **H3** (dual control and shared rate limits), **H4a** (row-level security and separate database roles), **H4b** (audit anchoring), **H4c** (alerts and SIEM export) and the CI part of **H5** are done; **H1c** (single sign-on with OpenID Connect) is in review.
+Status: assessment of the code on `main` (Secret Management phases 1–8), and a hardening phase in progress: **H1a** (two-step sign-in with authenticator apps, step-up, sessions, throttling), **H1b passkeys** and **H2** (decisions the webhook checks), **H3** (dual control and shared rate limits), **H4a** (row-level security and separate database roles), **H4b** (audit anchoring), **H4c** (alerts and SIEM export), **H1c** (single sign-on with OpenID Connect) and the CI part of **H5** are done.
 
 ## Summary
 
@@ -104,7 +104,7 @@ The most important boundary is the one between the control plane and the webhook
 
 | # | Gap | Impact | Likelihood | Priority |
 |---|---|---|---|---|
-| G1 | No MFA or SSO; 8-hour sessions with no idle timeout; no re-authentication before reveals. *Now: passkeys, authenticator apps, step-up and idle timeouts are done (H1a, H1b); OIDC single sign-on is in review (H1c)* | High | High | **1** |
+| G1 | No MFA or SSO; 8-hour sessions with no idle timeout; no re-authentication before reveals. *Now: passkeys, authenticator apps, step-up, idle timeouts and OIDC single sign-on are done (H1a, H1b, H1c)* | High | High | **1** |
 | G2 | The webhook trusts every request signed with the shared secret: a compromised control plane can read every value | High | Low–medium | **1** |
 | G4 | Rate limits are in memory, per process; most endpoints have none; no password policy. *Now: database-backed limits shared across instances, and a password policy (H1a, H3)* | Medium | High | **2** |
 | G6 | One Owner or Vault Admin can reveal any value or grant access alone. *Now: dual control, per organization (H3)* | High | Low | **2** |
@@ -119,7 +119,7 @@ Five steps. Each ends like the earlier phases: tests at every level, documentati
 
 ### H1. People: MFA, SSO and sessions (G1, G4)
 
-*Status: built. Two-step sign-in with authenticator apps and passkeys, recovery codes, step-up, organization requirements, idle timeouts, session lists, password rules and database throttling (H1a, H1b); single sign-on with OpenID Connect is in review (H1c, below). SAML is not planned unless asked.*
+*Status: built. Two-step sign-in with authenticator apps and passkeys, recovery codes, step-up, organization requirements, idle timeouts, session lists, password rules and database throttling (H1a, H1b); single sign-on with OpenID Connect (H1c, below). SAML is not planned unless asked.*
 
 - **MFA:** WebAuthn passkeys and TOTP for console users. An organization can require MFA for all members, or for Owner, Vault Admin and Security Admin only. Recovery codes, stored hashed.
 - **SSO:** OIDC sign-in (Okta, Microsoft Entra, Google), with role mapping from groups and optional SSO-only organizations. SAML later, if asked.
