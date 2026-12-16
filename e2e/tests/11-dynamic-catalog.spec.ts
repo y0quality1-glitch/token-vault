@@ -56,8 +56,9 @@ test.describe.serial('dynamic Integration Catalog', () => {
 
     const slack = page.getByTestId('catalog-slack');
     await expect(slack).toContainText('Communication');
-    await expect(slack.getByRole('button', { name: 'Coming soon' })).toBeDisabled();
-    await expect(page.getByTestId('catalog-google').getByText('Coming soon').first()).toBeVisible();
+    await expect(slack.getByRole('button', { name: 'Connect', exact: true })).toBeEnabled();
+    await expect(page.getByTestId('catalog-google').getByRole('button', { name: 'Coming soon' })).toBeDisabled();
+    await expect(page.getByTestId('catalog-jira')).toContainText('Project management');
 
     // Search and category filters are built from the data.
     await page.getByLabel('Search integrations').fill('chat');
@@ -72,12 +73,12 @@ test.describe.serial('dynamic Integration Catalog', () => {
 
   test('a "coming soon" application cannot be connected', async () => {
     const res = await owner.post('/api/v1/integration/save', {
-      data: { provider: 'slack', authType: 'BOT_TOKEN', webhookId: 'wh_local0000000001', displayName: 'Early Slack', environment: 'development', secret: 'placeholder-not-a-token', allowedResources: [] },
+      data: { provider: 'openai', authType: 'API_KEY', webhookId: 'wh_local0000000001', displayName: 'Early OpenAI', environment: 'development', secret: 'placeholder-not-a-key', allowedResources: [] },
     });
     expect(res.status()).toBe(400);
     expect((await res.json()).code).toBe('PROVIDER_NOT_AVAILABLE');
-    await page.goto('/integrations/connect/slack');
-    await expect(page.getByText('Slack is coming soon')).toBeVisible();
+    await page.goto('/integrations/connect/openai');
+    await expect(page.getByText('OpenAI is coming soon')).toBeVisible();
     await page.goto('/integrations/catalog');
   });
 

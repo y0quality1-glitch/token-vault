@@ -80,6 +80,8 @@ test.describe.serial('single sign-on (Demo Organization)', () => {
     await p.goto('/login');
     await p.getByLabel('Email').first().fill(`nogroup.${Date.now().toString(36)}@demo.test`);
     await p.getByRole('button', { name: 'Use single sign-on' }).click();
+    // Wait for the provider's page: the console's login page has a "Sign in" button too.
+    await expect(p.getByRole('heading', { name: 'Mock identity provider' })).toBeVisible();
     await p.getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(p).toHaveURL(/\/login\?sso_error=no_role/);
     await expect(p.getByText('None of your groups gives access to this organization.')).toBeVisible();

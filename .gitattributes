@@ -1,0 +1,3 @@
+# Scripts with a #! line must keep LF endings: on Windows checkouts (core.autocrlf) a CRLF after
+# the #! line breaks Vitest's transform ("Invalid or unexpected token").
+*.mjs text eol=lf

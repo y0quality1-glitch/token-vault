@@ -103,6 +103,19 @@ function field(src: unknown, spec: FieldSpec): unknown {
   if (spec.const !== undefined) return spec.const;
   let v = get(src, spec.path!);
   if (spec.pluck && Array.isArray(v)) v = v.map((e) => (e && typeof e === 'object' ? (e as Record<string, unknown>)[spec.pluck!] : e));
+  if (spec.items) {
+    // A nested list: only the named properties of each element leave the customer zone.
+    if (!Array.isArray(v)) return undefined;
+    const items = Object.entries(spec.items);
+    v = v.slice(0, spec.limit ?? 10).map((e) => {
+      const out: Record<string, unknown> = {};
+      for (const [name, path] of items) {
+        const x = get(e, path);
+        if (x !== undefined) out[name] = x;
+      }
+      return out;
+    });
+  }
   if (spec.decode === 'base64' && typeof v === 'string') {
     try {
       v = decodeBase64(v);

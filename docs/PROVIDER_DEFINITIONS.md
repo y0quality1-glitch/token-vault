@@ -2,7 +2,7 @@
 
 An application (provider) that agents can call through Token Vault is described by a **provider definition**, a JSON document, not code. The customer webhook executes definitions with one generic executor. The control plane derives its catalog, operations, grantable scopes and resource validation from them.
 
-GitHub is itself a definition: [`shared/src/providers/github.definition.ts`](../shared/src/providers/github.definition.ts), bundled with the build. Further providers are authored, reviewed and published in the [provider CMS](CMS.md). The control plane and each webhook pull the signed catalog at runtime and accept only definitions that verify against the pinned CMS key.
+GitHub is itself a definition: [`shared/src/providers/github.definition.ts`](../shared/src/providers/github.definition.ts), bundled with the build. Further providers are authored, reviewed and published in the [provider CMS](CMS.md), which seeds 31 more (Slack and 30 SaaS applications, see [SAAS_CATALOG.md](SAAS_CATALOG.md)). The control plane and each webhook pull the signed catalog at runtime and accept only definitions that verify against the pinned CMS key.
 
 ## Shape
 
@@ -53,7 +53,7 @@ GitHub is itself a definition: [`shared/src/providers/github.definition.ts`](../
 
 ### Responses
 
-`response.fields` is an allow-list. Each output field is a dot path (`"user.login"`) or an object `{ path, decode: "base64", pluck, maxLength }` / `{ const }`. Arrays are mapped element by element, up to `limit` elements. For non-2xx responses, only the upstream `message` is returned.
+`response.fields` is an allow-list. Each output field is a dot path (`"user.login"`) or an object `{ path, decode: "base64", pluck, maxLength }` / `{ const }`. Arrays are mapped element by element, up to `limit` elements. A list nested in the response (`{"data": [...]}`) is filtered with `{ path: "data", items: { id: "id", owner: "owner.name" }, limit: 20 }`: only the named properties of each element are kept (`items` and `pluck` can't be combined). For non-2xx responses, only the upstream `message` is returned.
 
 ### Auth methods
 

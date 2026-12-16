@@ -1,12 +1,13 @@
 import type { ProviderDefinitionInput } from '@token-vault/shared';
 
 /**
- * Catalog entries the CMS seeds as "coming soon": listed in Token Vault's Integration
- * Catalog, not connectable yet. They are ordinary definitions: edit them (Edit starts a
+ * Catalog entries the CMS seeds besides GitHub and the thirty in saasCatalog.ts. Google
+ * Workspace and OpenAI are "coming soon": listed in Token Vault's Integration Catalog, not
+ * connectable yet. Slack is available. They are ordinary definitions: edit them (Edit starts a
  * new draft), publish it with availability "available" once ready, or archive them. Each
  * operation has a simulated response for mock mode (the default), so demo calls return data.
  */
-export const COMING_SOON_DEFINITIONS: ProviderDefinitionInput[] = [
+export const CATALOG_DEFINITIONS: ProviderDefinitionInput[] = [
   {
     key: 'google',
     version: 1,
@@ -45,11 +46,11 @@ export const COMING_SOON_DEFINITIONS: ProviderDefinitionInput[] = [
     version: 1,
     name: 'Slack',
     description: 'Post messages and read channels with a bot token.',
-    catalog: { category: 'Communication', icon: 'message-square', availability: 'coming_soon', docsUrl: 'https://api.slack.com/methods', tags: ['chat'] },
+    catalog: { category: 'Communication', icon: 'message-square', availability: 'available', docsUrl: 'https://api.slack.com/methods', tags: ['chat'] },
     api: { baseUrl: 'https://slack.com/api', allowedHosts: ['slack.com'] },
     resource: { name: 'channel', label: 'Channel', pattern: '^[CG][A-Z0-9]{8,12}$', example: 'C0123456789' },
     auth: [{ id: 'BOT_TOKEN', label: 'Bot token', kind: 'bearer', secretPattern: '^xoxb-[A-Za-z0-9-]{20,}$', secretHint: 'Starts with xoxb-' }],
-    credentialTest: { request: { method: 'POST', path: '/auth.test' }, response: { fields: { ok: 'ok', team: 'team' } } },
+    credentialTest: { request: { method: 'POST', path: '/auth.test' }, response: { fields: { ok: 'ok', team: 'team' } }, mock: { status: 200, body: { ok: true, team: 'Acme' } } },
     operations: [
       {
         id: 'slack.messages.post',
@@ -59,6 +60,22 @@ export const COMING_SOON_DEFINITIONS: ProviderDefinitionInput[] = [
         request: { method: 'POST', path: '/chat.postMessage', body: { channel: '{resource.channel}', text: '{input.text}' } },
         response: { fields: { ok: 'ok', ts: 'ts' } },
         mock: { status: 200, body: { ok: true, channel: 'C0123456789', ts: '1767600000.000100' } },
+      },
+      {
+        id: 'slack.messages.list',
+        label: 'Read recent messages',
+        risk: 'read',
+        request: { method: 'GET', path: '/conversations.history', query: { channel: '{resource.channel}', limit: 20 } },
+        response: { fields: { ok: 'ok', messages: { path: 'messages', items: { user: 'user', text: 'text', ts: 'ts' }, limit: 20 } } },
+        mock: { status: 200, body: { ok: true, messages: [{ user: 'U024BE7LH', text: 'Deploy of orders 1.6.0 finished', ts: '1767600000.000100' }] } },
+      },
+      {
+        id: 'slack.channels.read',
+        label: 'Read channel details',
+        risk: 'read',
+        request: { method: 'GET', path: '/conversations.info', query: { channel: '{resource.channel}' } },
+        response: { fields: { ok: 'ok', name: 'channel.name', topic: 'channel.topic.value', members: 'channel.num_members' } },
+        mock: { status: 200, body: { ok: true, channel: { name: 'deploys', topic: { value: 'Release announcements' }, num_members: 42 } } },
       },
     ],
   },
