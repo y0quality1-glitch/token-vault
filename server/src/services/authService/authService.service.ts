@@ -22,10 +22,26 @@ export function mfaRequiredFor(org: Pick<Organization, 'mfaRequirement'> | null,
   return r === 'all' || (r === 'admins' && !!role && (MFA_ADMIN_ROLES as readonly string[]).includes(role));
 }
 
+/**
+ * Hardening H1c: whether this session may change the account's password and second factors. A
+ * session from single sign-on may not, unless that connection created the account: a provider
+ * vouches for an identity in its own organization only.
+ */
+export function managesCredentials(user: Pick<UserRecord, 'ssoConnectionId'>, session: Pick<SessionRecord, 'ssoConnectionId'> | null | undefined): boolean {
+  return !session?.ssoConnectionId || user.ssoConnectionId === session.ssoConnectionId;
+}
+
+/** Hardening H1c: a password session may not enter an organization that requires single sign-on, unless the member is an Owner (break-glass). */
+export function ssoRequiredFor(org: { ssoOnly?: boolean } | null | undefined, role: Role | null, session: Pick<SessionRecord, 'ssoConnectionId'> | null | undefined): boolean {
+  return !!org?.ssoOnly && !session?.ssoConnectionId && role !== 'OWNER';
+}
+
 export async function sessionInfo(user: UserRecord, organizationId: string | null, session?: SessionRecord | null): Promise<SessionInfo> {
-  const memberships = await orgRepo.membershipsForUser(user.id);
+  const all = await orgRepo.membershipsForUser(user.id);
+  // A session from single sign-on stays in its organization.
+  const memberships = session?.ssoConnectionId ? all.filter((m) => m.organizationId === session.organizationId) : all;
   const current = organizationId ? memberships.find((m) => m.organizationId === organizationId) : undefined;
-  const { passwordHash: _ph, mfaTotpSecret: _s, mfaTotpPending: _p, mfaLastStep: _l, mfaRecoveryCodes, passwordChangedAt: _c, ...publicUser } = user;
+  const { passwordHash: _ph, mfaTotpSecret: _s, mfaTotpPending: _p, mfaLastStep: _l, mfaRecoveryCodes, passwordChangedAt: _c, ssoConnectionId: _sso, ...publicUser } = user;
   const org = current ? await inOrganization(current.organizationId, () => orgRepo.getOrganization(current.organizationId)) : null;
   return {
     user: publicUser,
@@ -36,11 +52,12 @@ export async function sessionInfo(user: UserRecord, organizationId: string | nul
     mfa: {
       enrolled: !!user.mfaEnabledAt,
       pending: !!session?.mfaPending,
-      enrollmentRequired: !user.mfaEnabledAt && mfaRequiredFor(org, current?.role ?? null),
+      enrollmentRequired: !user.mfaEnabledAt && !session?.ssoIdpMfa && mfaRequiredFor(org, current?.role ?? null),
       verifiedAt: session?.mfaVerifiedAt ?? null,
       recoveryCodesLeft: (mfaRecoveryCodes ?? []).filter((c) => !c.usedAt).length,
       methods: { totp: !!user.mfaTotpSecret, passkeys: await passkeys.countPasskeys(user.id) },
     },
+    sso: session?.ssoConnectionId && session.organizationId ? { organizationId: session.organizationId, manageCredentials: managesCredentials(user, session), idpMfa: !!session.ssoIdpMfa } : null,
   };
 }
 
@@ -92,11 +109,19 @@ export default class AuthService {
     }
     await clearFailures(email);
     const memberships = await orgRepo.membershipsForUser(user.id);
-    const organizationId = memberships.length === 1 ? memberships[0]!.organizationId : null;
+    // Organizations that require single sign-on are closed to a password, except to Owners (break-glass).
+    const open_ = memberships.filter((m) => !ssoRequiredFor(m, m.role, null));
+    if (memberships.length && !open_.length) {
+      await this.audit(user, 'auth.login_failed', { reason: 'sso_required', sourceIp: meta.ip }, 'warning');
+      throw new HttpError(403, 'SSO_REQUIRED', `${memberships.length === 1 ? memberships[0]!.organizationName : 'Your organizations'} require${memberships.length === 1 ? 's' : ''} single sign-on: use "Use single sign-on"`);
+    }
+    const organizationId = open_.length === 1 ? open_[0]!.organizationId : null;
     const token = createjwt(user.id);
     // With a second factor, the session stays limited to entering it until it is verified.
     const session = await sessionRepo.createSession(token, user.id, organizationId, config.sessionTtlMs, { mfaPending: !!user.mfaEnabledAt, sourceIp: meta.ip, userAgent: meta.userAgent });
     await this.audit(user, 'auth.login', { method: 'password', secondFactor: user.mfaEnabledAt ? 'pending' : 'none', sourceIp: meta.ip });
+    const breakGlass = memberships.find((m) => m.organizationId === organizationId && m.ssoOnly);
+    if (breakGlass) await this.breakGlass(user, breakGlass.organizationId, meta.ip);
     return { token, info: await sessionInfo(user, organizationId, session) };
   }
 
@@ -245,8 +270,13 @@ export default class AuthService {
 
   // ── sessions ───────────────────────────────────────────────────
 
+  /** A session from single sign-on that can't manage the account sees and ends only sessions from the same connection. */
+  private visibleSessions(ctx: AdminContext, rows: SessionRecord[]) {
+    return managesCredentials(ctx.user, ctx.session) ? rows : rows.filter((s) => s.ssoConnectionId === ctx.session.ssoConnectionId);
+  }
+
   async listSessions(ctx: AdminContext): Promise<{ items: ConsoleSession[] }> {
-    const rows = await sessionRepo.sessionsForUser(ctx.user.id);
+    const rows = this.visibleSessions(ctx, await sessionRepo.sessionsForUser(ctx.user.id));
     return {
       items: rows
         .filter((s) => Date.parse(s.expiresAt) > Date.now())
@@ -255,13 +285,16 @@ export default class AuthService {
   }
 
   async revokeSession(ctx: AdminContext, id: string) {
+    if (!this.visibleSessions(ctx, await sessionRepo.sessionsForUser(ctx.user.id)).some((s) => s.id === id)) throw notFound('Session');
     if (!(await sessionRepo.deleteUserSession(ctx.user.id, id))) throw notFound('Session');
     await this.audit(ctx.user, 'auth.session_revoked', { sessionId: id });
     return { ok: true };
   }
 
   async revokeOtherSessions(ctx: AdminContext) {
-    const ended = await sessionRepo.deleteOtherSessions(ctx.user.id, ctx.session.tokenHash);
+    let ended = 0;
+    if (managesCredentials(ctx.user, ctx.session)) ended = await sessionRepo.deleteOtherSessions(ctx.user.id, ctx.session.tokenHash);
+    else for (const s of this.visibleSessions(ctx, await sessionRepo.sessionsForUser(ctx.user.id))) if (s.tokenHash !== ctx.session.tokenHash && s.id) ended += Number(await sessionRepo.deleteUserSession(ctx.user.id, s.id));
     await this.audit(ctx.user, 'auth.sessions_revoked', { ended });
     return { ended };
   }
@@ -302,6 +335,11 @@ export default class AuthService {
 
   // ── existing ───────────────────────────────────────────────────
 
+  /** An Owner entered an organization that requires single sign-on with a password: allowed, and flagged. */
+  private async breakGlass(user: Pick<UserRecord, 'id' | 'fullName'>, organizationId: string, ip?: string) {
+    await inOrganization(organizationId, () => recordEvent({ orgId: organizationId, actor: { type: 'USER', id: user.id, name: user.fullName }, eventType: 'auth.sso_bypassed', target: { type: 'user', id: user.id, name: user.fullName }, severity: 'warning', metadata: { reason: 'Owner signed in with a password while single sign-on is required', sourceIp: ip ?? null } }));
+  }
+
   async logout(token: string | undefined) {
     if (token) await sessionRepo.deleteSession(token);
     return { ok: true };
@@ -313,7 +351,20 @@ export default class AuthService {
   }
 
   async selectOrganization(ctx: AdminContext, organizationId: string): Promise<SessionInfo> {
-    if (!(await inOrganization(organizationId, () => orgRepo.getMembership(ctx.user.id, organizationId)))) throw forbidden('You are not a member of that organization');
+    if (ctx.session.ssoConnectionId && ctx.session.organizationId !== organizationId) {
+      const e = forbidden('This session came from single sign-on and stays in its organization. Sign out and sign in again to use another.');
+      e.code = 'SSO_SESSION_PINNED';
+      throw e;
+    }
+    const member = await inOrganization(organizationId, () => orgRepo.getMembership(ctx.user.id, organizationId));
+    if (!member) throw forbidden('You are not a member of that organization');
+    const org = await inOrganization(organizationId, () => orgRepo.getOrganization(organizationId));
+    if (ssoRequiredFor(org, member.role, ctx.session)) {
+      const e = forbidden(`${org?.name ?? 'That organization'} requires single sign-on. Sign out, then use "Use single sign-on".`);
+      e.code = 'SSO_REQUIRED';
+      throw e;
+    }
+    if (org?.ssoOnly && !ctx.session.ssoConnectionId && ctx.session.organizationId !== organizationId) await this.breakGlass(ctx.user, organizationId);
     await sessionRepo.setSessionOrganization(ctx.session.tokenHash, organizationId);
     return sessionInfo(ctx.user, organizationId, await sessionRepo.getSessionByHash(ctx.session.tokenHash));
   }

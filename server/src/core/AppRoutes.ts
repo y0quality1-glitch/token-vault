@@ -31,6 +31,7 @@ export enum APP_ROUTES {
   ACCESS_REQUEST = '/accessRequest',
   AUDIT_EVENT = '/auditEvent',
   ALERT = '/alert',
+  SSO = '/sso',
   DEMO = '/demo',
 }
 

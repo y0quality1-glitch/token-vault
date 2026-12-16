@@ -6,7 +6,7 @@ import { forbidden, unauthorized } from '../lib/errors';
 import { orgRepo, sessionRepo } from '../store/repos';
 import type { UserRecord } from '../store/types';
 import type { AdminContext } from '../types/express';
-import { mfaRequiredFor } from '../services/authService/authService.service';
+import { managesCredentials, mfaRequiredFor, ssoRequiredFor } from '../services/authService/authService.service';
 import { verifyjwt } from '../utils/jwt/jwt';
 
 export function readCookie(req: Request, name: string): string | undefined {
@@ -73,6 +73,17 @@ async function loadSession(req: Request, lenient: boolean) {
       role = member.role;
     } else setScopeOrganization(null);
   }
+  // Hardening H1c: a session from single sign-on exists only in its organization.
+  if (session.ssoConnectionId && !org) {
+    await sessionRepo.deleteSession(token);
+    throw unauthorized('Your single sign-on session ended. Please sign in again.');
+  }
+  // A password session does not enter an organization that requires single sign-on (Owners excepted).
+  if (ssoRequiredFor(org, role, session)) {
+    org = null;
+    role = null;
+    setScopeOrganization(null);
+  }
   const idleMs = (org?.sessionIdleMinutes ?? config.sessionIdleMinutes) * 60_000;
   const lastSeen = Date.parse(session.lastSeenAt ?? session.createdAt);
   if (Date.now() - lastSeen > idleMs) {
@@ -88,7 +99,7 @@ async function loadSession(req: Request, lenient: boolean) {
       e.code = 'MFA_REQUIRED';
       throw e;
     }
-    if (!user.mfaEnabledAt && mfaRequiredFor(org, role)) {
+    if (!user.mfaEnabledAt && !session.ssoIdpMfa && mfaRequiredFor(org, role)) {
       const e = forbidden(`${org?.name ?? 'This organization'} requires a second factor for your role. Set up an authenticator app under Account → Security.`);
       e.code = 'MFA_ENROLLMENT_REQUIRED';
       throw e;
@@ -119,13 +130,29 @@ export const STEP_UP_WINDOW_MS = 5 * 60_000;
  */
 export function requireRecentMfa(req: Request, _res: Response, next: NextFunction) {
   const ctx = req.ctx;
-  if (ctx?.user.mfaEnabledAt) {
+  // A session whose second factor was the identity provider's (H1c) steps up by signing in there again.
+  if (ctx?.user.mfaEnabledAt || ctx?.session.ssoIdpMfa) {
     const at = ctx.session.mfaVerifiedAt ? Date.parse(ctx.session.mfaVerifiedAt) : 0;
     if (Date.now() - at > STEP_UP_WINDOW_MS) {
-      const e = forbidden('Confirm it is you: enter the code from your authenticator app.');
+      const e = forbidden(ctx.user.mfaEnabledAt ? 'Confirm it is you: enter the code from your authenticator app.' : 'Confirm it is you: sign in with your identity provider again.');
       e.code = 'MFA_STEP_UP_REQUIRED';
       throw e;
     }
+  }
+  next();
+}
+
+/**
+ * Hardening H1c: password and second-factor changes. A session from single sign-on may make them only
+ * for an account that connection created (403 SSO_SESSION_CREDENTIALS): a provider an organization
+ * controls must not be able to take over an account people also use elsewhere.
+ */
+export function requireCredentialControl(req: Request, _res: Response, next: NextFunction) {
+  const ctx = req.ctx;
+  if (ctx && !managesCredentials(ctx.user, ctx.session)) {
+    const e = forbidden('This session came from single sign-on: change your password and second factors after signing in with your password.');
+    e.code = 'SSO_SESSION_CREDENTIALS';
+    throw e;
   }
   next();
 }

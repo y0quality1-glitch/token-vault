@@ -54,4 +54,8 @@ export class OrganizationEntity extends BaseEntity {
   /** How far the alert job has read this organization's audit stream. */
   @tsColumn('alerts_scanned_until', true)
   alertsScannedUntil!: string | null;
+
+  /** Hardening H1c: members sign in with single sign-on (Owners keep a password as a break-glass path). */
+  @Column({ name: 'sso_only', type: 'boolean', default: false })
+  ssoOnly!: boolean;
 }

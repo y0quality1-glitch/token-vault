@@ -7,6 +7,7 @@ import { ApiClientController } from './apiClientController/apiClientController.c
 import { ApprovalController } from './approvalController/approvalController.controller';
 import { AuditEventController } from './auditEventController/auditEventController.controller';
 import { AlertController } from './alertController/alertController.controller';
+import { SsoController } from './ssoController/ssoController.controller';
 import { AuthController } from './authController/authController.controller';
 import type { BaseController } from './baseController';
 import { DashboardController } from './dashboardController/dashboardController.controller';
@@ -66,6 +67,7 @@ export const adminControllers = (): BaseController[] => [
   new AccessRequestController(),
   new AuditEventController(),
   new AlertController(),
+  new SsoController(),
   new DemoController(),
 ];
 

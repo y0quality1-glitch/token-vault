@@ -322,13 +322,27 @@ The control plane watches agent activity for signs of a stolen or misused key (h
 - **Where alerts go:** **Audit → Alerts**, where people acknowledge and resolve them, and the security events as `alert.raised`. Subscribe a notification channel (email, Slack or a signed webhook, under **Settings → Notifications**) to **Alert** so someone hears about them outside the console.
 - **Addresses:** the *new source address* rule is only as good as the address the control plane sees. Behind a load balancer, set `TRUST_PROXY` (see the checklist below), or every request comes from the balancer.
 - **SIEM export:** add a reader under **Settings → Alerts & SIEM** and give its key to the SIEM's HTTP input. It polls `GET /siem/v1/audit-events` and `/siem/v1/access-requests` through the console's address (the ingress and the console's nginx route `/siem/v1/` like `/agent/v1/`), passing the previous answer's `next_cursor` as `after`. Up to 1000 records per pull, at most 120 pulls a minute per reader. See [API.md](API.md#siem-export-siemv1).
-- **Who can change them:** the Owner and Security Administrators (`alert:manage`), after a recent second factor. With dual control on "Relaxing sign-in rules, alert rules or dual control itself, or adding a SIEM reader", relaxing a rule or adding a reader needs a second person.
+- **Who can change them:** the Owner and Security Administrators (`alert:manage`), after a recent second factor. With dual control on "Relaxing sign-in rules, single sign-on, alert rules or dual control itself, or adding a SIEM reader", relaxing a rule or adding a reader needs a second person.
+
+## Single sign-on
+
+Members can sign in to the console with the organization's identity provider over OpenID Connect (hardening H1c). An Owner sets it up under **Settings → Single sign-on**.
+
+1. **Register Token Vault with the provider** as a web application using the authorization code flow, with the redirect URI the page shows: `<CONSOLE_PUBLIC_URL>/api/v1/auth/sso/callback`. Set `CONSOLE_PUBLIC_URL` to the console's https address first; the console's nginx and the ingress already send `/api/` to the control plane.
+   - **Okta:** an OIDC web app; issuer `https://<you>.okta.com/oauth2/default` (or your authorization server). For groups, add a `groups` claim to the ID token and the extra scope `groups`.
+   - **Microsoft Entra ID:** an app registration (web), issuer `https://login.microsoftonline.com/<tenant id>/v2.0` (one tenant; the `common` endpoint is not supported). Add the `email` optional claim and, for roles, the `groups` claim (group object IDs). Turn off **Require a verified email address**: Entra ID doesn't send `email_verified`.
+   - **Google Workspace:** issuer `https://accounts.google.com`. Google sends no groups: use a default role.
+2. **Fill in** the issuer (**Check** reads its discovery document), client ID and secret, and the email domains people sign in with. Map groups to roles; choose whether to add members on their first sign-in.
+3. **Test** with one account, then consider **Require single sign-on** (Owners keep their password as a way back in) and **Trust the provider's multi-factor sign-in** if your provider enforces MFA.
+
+The control plane must reach the provider over https on a public address. A provider on the internal network (Keycloak, ADFS) needs `SSO_ALLOW_PRIVATE=true`, which also allows plain http: use it only for that. With dual control covering security settings, turning single sign-on on or opening it up needs a second person.
 
 ## Staging checklist
 
 - **TLS** at the ingress or load balancer, with `CONSOLE_PUBLIC_URL` set to the console's https URL (OAuth redirects use it).
 - **mTLS** to the webhook (see above), with `WEBHOOK_REQUIRE_TLS=true`.
 - **Client addresses:** behind a load balancer or ingress, set `TRUST_PROXY` on the control plane (`1` for one proxy hop, or the proxies' subnets). Otherwise rate limits and the audit log see the balancer's address, and one busy client can hit the shared limit for everyone.
+- **Single sign-on** to your identity provider (see above), ideally required for the organization, with Owners' passwords and second factors kept for emergencies.
 - **Dual control:** turn it on under **Settings → Security** for production reveals, production grants, workload identities, policy changes, admin roles and security settings. It needs at least two members who can approve (Owner or Security Admin).
 - **Control-plane decisions** required on every webhook (`CONTROL_PLANE_DECISION_KEYS`, see above), with `WEBHOOK_DECISION_KEY` kept apart from the control plane's other secrets.
 - **Alerts:** a notification channel subscribed to **Alert** that someone watches, working hours if your agents keep them, and a SIEM reader if you run a SIEM.
@@ -339,7 +353,7 @@ The control plane watches agent activity for signs of a stolen or misused key (h
 - **Providers:** start with `UPSTREAM_MODE=mock`. Switch applications to live one at a time with `PROVIDER_MODES=github=live,…`.
 - **Destructive operations** (delete a repository, write a file) are refused by the webhook unless you set `WEBHOOK_ALLOW_DESTRUCTIVE=true`. Even then it runs them only for requests a human approved in Token Vault.
 - **Not production-ready yet:**
-  - sign-in uses the seeded demo accounts and passwords (with optional two-step sign-in, which you can require under **Settings → Security**), until SSO arrives (roadmap 1.4);
+  - the seeded demo accounts and passwords exist until you remove them; members can sign in with single sign-on (above), and two-step sign-in can be required under **Settings → Security**;
   - the vault key is an environment variable unless you configure a KMS (see above);
   - API services run one replica (roadmap 1.5).
 

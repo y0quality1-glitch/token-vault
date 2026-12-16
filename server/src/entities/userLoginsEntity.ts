@@ -46,4 +46,12 @@ export class UserLoginsEntity extends BaseEntity {
 
   @tsColumn('webauthn_challenge_expires_at', true)
   webauthnChallengeExpiresAt!: string | null;
+
+  /** Hardening H1c: the session came from this single sign-on connection; it stays in its organization. */
+  @Column({ name: 'sso_connection_id', type: 'text', nullable: true })
+  ssoConnectionId!: string | null;
+
+  /** The provider's multi-factor sign-in counted as the second factor. */
+  @Column({ name: 'sso_idp_mfa', type: 'boolean', default: false })
+  ssoIdpMfa!: boolean;
 }

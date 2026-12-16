@@ -16,3 +16,4 @@ export * from './secrets';
 export * from './workload-identity';
 export * from './pem';
 export * from './alerts';
+export * from './sso';

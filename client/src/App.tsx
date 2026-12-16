@@ -33,6 +33,8 @@ import { MembersPage } from '@/pages/settings/MembersPage';
 import { UserIdentityPage } from '@/pages/settings/UserIdentityPage';
 import { WorkloadIdentityPage } from '@/pages/settings/WorkloadIdentityPage';
 import { SecurityPage } from '@/pages/settings/SecurityPage';
+import { SsoSettingsPage } from '@/pages/settings/SsoSettingsPage';
+import { SsoDonePage } from '@/pages/SsoDonePage';
 import { AdminApprovalsPage } from '@/pages/settings/AdminApprovalsPage';
 import { SessionDetailPage, SessionsPage } from '@/pages/audit/SessionsPage';
 import { SlackApprovalsPage } from '@/pages/settings/SlackApprovalsPage';
@@ -56,6 +58,7 @@ export function App() {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/select-org" element={<SelectOrgPage />} />
+      <Route path="/sso/done" element={<SsoDonePage />} />
       <Route
         element={
           <RequireAuth>
@@ -226,6 +229,7 @@ export function App() {
         <Route path="settings/user-identity" element={<UserIdentityPage />} />
         <Route path="settings/workload-identity" element={<WorkloadIdentityPage />} />
         <Route path="settings/security" element={<SecurityPage />} />
+        <Route path="settings/sso" element={<SsoSettingsPage />} />
         <Route path="settings/admin-approvals" element={<AdminApprovalsPage />} />
         <Route path="settings/slack" element={<SlackApprovalsPage />} />
         <Route

@@ -1,6 +1,6 @@
 # Security: threat model and hardening plan
 
-Status: assessment of the code on `main` (Secret Management phases 1–8), and a hardening phase in progress: **H1a** (two-step sign-in with authenticator apps, step-up, sessions, throttling), **H1b passkeys** and **H2** (decisions the webhook checks), **H3** (dual control and shared rate limits), **H4a** (row-level security and separate database roles), **H4b** (audit anchoring) and the CI part of **H5** are done; **H4c** (alerts and SIEM export) is in review; SSO is not started.
+Status: assessment of the code on `main` (Secret Management phases 1–8), and a hardening phase in progress: **H1a** (two-step sign-in with authenticator apps, step-up, sessions, throttling), **H1b passkeys** and **H2** (decisions the webhook checks), **H3** (dual control and shared rate limits), **H4a** (row-level security and separate database roles), **H4b** (audit anchoring), **H4c** (alerts and SIEM export) and the CI part of **H5** are done; **H1c** (single sign-on with OpenID Connect) is in review.
 
 ## Summary
 
@@ -104,7 +104,7 @@ The most important boundary is the one between the control plane and the webhook
 
 | # | Gap | Impact | Likelihood | Priority |
 |---|---|---|---|---|
-| G1 | No MFA or SSO; 8-hour sessions with no idle timeout; no re-authentication before reveals. *Now: passkeys, authenticator apps, step-up and idle timeouts are done (H1a, H1b); SSO remains* | High | High | **1** |
+| G1 | No MFA or SSO; 8-hour sessions with no idle timeout; no re-authentication before reveals. *Now: passkeys, authenticator apps, step-up and idle timeouts are done (H1a, H1b); OIDC single sign-on is in review (H1c)* | High | High | **1** |
 | G2 | The webhook trusts every request signed with the shared secret: a compromised control plane can read every value | High | Low–medium | **1** |
 | G4 | Rate limits are in memory, per process; most endpoints have none; no password policy. *Now: database-backed limits shared across instances, and a password policy (H1a, H3)* | Medium | High | **2** |
 | G6 | One Owner or Vault Admin can reveal any value or grant access alone. *Now: dual control, per organization (H3)* | High | Low | **2** |
@@ -119,7 +119,7 @@ Five steps. Each ends like the earlier phases: tests at every level, documentati
 
 ### H1. People: MFA, SSO and sessions (G1, G4)
 
-*Status: done except SSO. Two-step sign-in with authenticator apps and passkeys, recovery codes, step-up, organization requirements, idle timeouts, session lists, password rules and database throttling are built (H1a, H1b).*
+*Status: built. Two-step sign-in with authenticator apps and passkeys, recovery codes, step-up, organization requirements, idle timeouts, session lists, password rules and database throttling (H1a, H1b); single sign-on with OpenID Connect is in review (H1c, below). SAML is not planned unless asked.*
 
 - **MFA:** WebAuthn passkeys and TOTP for console users. An organization can require MFA for all members, or for Owner, Vault Admin and Security Admin only. Recovery codes, stored hashed.
 - **SSO:** OIDC sign-in (Okta, Microsoft Entra, Google), with role mapping from groups and optional SSO-only organizations. SAML later, if asked.
@@ -127,6 +127,21 @@ Five steps. Each ends like the earlier phases: tests at every level, documentati
 - **Step-up:** revealing a value, exporting, creating a grant on a production secret and changing a workload identity all require a fresh MFA check (within 5 minutes).
 - **Passwords:** minimum length and a check against common passwords. Lockout counters move to the database, so they are shared between servers and survive restarts.
 - **Done when:** an Owner without MFA can't reveal a value when the organization requires MFA; e2e covers passkey and TOTP sign-in, and step-up before a reveal.
+
+**H1c, single sign-on as built.** One OpenID Connect connection per organization (**Settings → Single sign-on**): any provider with discovery (Okta, Microsoft Entra ID, Google Workspace, Keycloak, Auth0).
+
+- **Flow:** authorization code with PKCE (S256), `state` and `nonce`. The pending sign-in is stored server-side for ten minutes, used once, and tied to the browser that started it by an httpOnly cookie (`SameSite=Lax`, path `/api/v1/auth/sso`), so a callback URL replayed or sent to someone else does nothing. The client authenticates at the token endpoint with its secret, which is stored sealed (AES-GCM, bound to the organization). The ID token is verified with the provider's published keys (RS/ES/EdDSA only; keys refetched when the provider rotates) and its issuer, audience, `azp`, nonce and times are checked.
+- **Fetching:** the issuer, its discovery document and every endpoint in it must be https and resolve to public addresses; redirects are refused, and answers are limited in time and size. `SSO_ALLOW_PRIVATE=true` allows http and private addresses, for development and providers on the internal network.
+- **Who signs in:** the email domain on the sign-in page picks the connection (several organizations claiming one domain: the person also gives the organization's sign-in name). The ID token's email must be verified (`email_verified`; can be turned off for Entra ID, which doesn't send it) and in one of the connection's domains. A person is found by the provider's subject (`sub`) once linked, otherwise by email, then linked; a second subject with a linked account's email is refused. New members are added only when provisioning is on, with the role their groups map to (or a default role; never Owner by default). With mappings or a default role, the role follows the groups at every sign-in; a person in no mapped group is refused; the last Owner is never demoted.
+- **A provider is trusted for its own organization only.** An organization's administrator controls its provider, and could make it assert anyone's email. So a session from single sign-on stays in that organization (its other memberships are hidden and can't be selected), and it can't change the account's password or second factors, or see and end its other sessions, unless the connection created the account (such accounts have a random password nobody knows). Accounts and passkeys stay user-global as before.
+- **Second factor:** by default a person's own Token Vault second factor still applies after the provider. An organization can **trust the provider's MFA**: when the ID token's `amr` shows a multi-factor sign-in, it counts, and step-up (sensitive actions after five minutes) signs in with the provider again (`prompt=login`, `max_age=0`) in a pop-up; the confirmation must come from the same subject. An organization that requires MFA refuses a single sign-on that has neither.
+- **SSO-only organizations:** password sign-in stops for members; a password session already in the organization loses it at its next request. Owners keep password (and second factor) sign-in as the way back if the provider fails, flagged as `auth.sso_bypassed`. Only an Owner can turn it on.
+- **Changes:** `org:manage` with a recent second factor. Opening single sign-on up (turning it on, another provider or secret, new domains or higher role mappings, provisioning, trusting the provider's MFA, unverified emails, allowing passwords again) is held for a second person when dual control covers `security_settings`. Turning it off or changing the provider ends the sessions it started.
+- **Audit:** `auth.login` (method `sso`, subject, role, second factor), `auth.sso_failed` with the reason, `member.added` and `member.role_changed` by "Single sign-on", `sso.settings_updated` and `sso.removed`.
+- **Known limits:**
+  - **Domain ownership is not verified.** Any organization can list any email domain; the sign-in page sends a person to the provider of the organization that lists their domain (asking for the organization's name only when several do). An organization that lists a domain it doesn't own could show those people its own sign-in page. Verifying domains (a DNS TXT record) is the next step; until then, operators of a shared installation should review the domains organizations list.
+  - With provisioning on, a provider can add an **existing account** with an email in its domains to its own organization (the organization then appears in that person's list). It gains nothing in the person's other organizations: sessions stay pinned, and credentials can't be changed from them.
+  - SCIM is not built: removing someone at the provider takes effect at their next sign-in, or when an administrator removes the member; their current session lasts until it idles out. No SAML, no provider-initiated sign-in.
 
 ### H2. Make the webhook check decisions itself (G2)
 
@@ -181,7 +196,7 @@ Five steps. Each ends like the earlier phases: tests at every level, documentati
     - *emergency-stop candidate*: one agent setting off two different rules within an hour; critical; the alert suggests pausing the agent or the emergency stop.
   - **An alert** is a row people acknowledge and resolve under **Audit → Alerts** (with a count in the sidebar), a chained `alert.raised` security event, and a notification to channels subscribed to **Alert**. Its evidence names secrets, addresses and record ids, never a value.
   - **Pausing:** each rule can also disable the agent (off by default). People enable it again; the emergency stop stays a human decision.
-  - **Relaxing** a rule (turning it off, a higher threshold, a shorter window, no longer pausing, wider working hours) needs a second person when dual control covers "Relaxing sign-in rules, alert rules or dual control itself, or adding a SIEM reader".
+  - **Relaxing** a rule (turning it off, a higher threshold, a shorter window, no longer pausing, wider working hours) needs a second person when dual control covers "Relaxing sign-in rules, single sign-on, alert rules or dual control itself, or adding a SIEM reader".
   - **SIEM export:** `GET /siem/v1/audit-events` and `/siem/v1/access-requests` with a reader key (scrypt-hashed, shown once, revocable), after a cursor (the chain position, so nothing is missed or repeated). Records keep their chain hashes, so the SIEM can check the links. Adding a reader is audited and can need a second person.
   - **Limits:** rules see agents only, not console users. Detection runs up to a minute behind. A thief who stays under the thresholds, at the agent's usual address and hours, raises nothing. The SIEM gets the records as they are; it can check the links between them but not their signatures, which need the audit key.
 - **Done when:** a query that forgets the organization filter returns nothing under RLS (test, done); deleting the newest audit records is detected against the anchor (test and e2e, done); an alert fires in e2e (done: spec 40).
