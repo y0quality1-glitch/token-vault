@@ -61,6 +61,13 @@ export class AgentEntity extends BaseEntity {
   @tsColumn('previous_credential_last_used_at', true)
   previousCredentialLastUsedAt!: string | null;
 
+  /** Hardening H6a: when the current key was last used, and from which address. */
+  @tsColumn('credential_last_used_at', true)
+  credentialLastUsedAt!: string | null;
+
+  @Column({ name: 'credential_last_used_ip', type: 'text', nullable: true })
+  credentialLastUsedIp!: string | null;
+
   @Column({ name: 'status', type: 'text' })
   status!: AgentStatus;
 

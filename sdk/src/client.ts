@@ -38,8 +38,9 @@ export interface TokenVaultOptions {
   /** Custom fetch (tests, proxies). Default: global fetch. */
   fetch?: typeof fetch;
   /**
-   * Called (once per expiry) when Token Vault says this key was rotated and is only
-   * accepted until `expiresAt` (a rotation grace period): switch to the new key before then.
+   * Called (once per expiry) when Token Vault says this key stops working at `expiresAt`: it was
+   * rotated (grace period), or it nears the organization's enforced maximum key age. Switch to a new
+   * key before then.
    */
   onKeyExpiry?: (expiresAt: string) => void;
   /**

@@ -1,4 +1,5 @@
-import type { Agent, Grant, GrantStatus, Integration } from '@token-vault/shared';
+import type { Agent, Grant, GrantStatus, Integration, KeyHygienePolicy } from '@token-vault/shared';
+import { agentKeyHygiene, keyPolicyFor } from '../services/agentService/keyHygiene';
 import { db, type Executor } from '../databases/client';
 import { agentRepo, grantRepo, integrationRepo, orgRepo, webhookRepo } from './repos';
 import type { AgentRecord, GrantRecord, IntegrationRecord } from './types';
@@ -23,15 +24,18 @@ export interface Lookups {
   webhooks: Map<string, string>;
   users: Map<string, string>;
   activeGrantsByAgent: Map<string, number>;
+  /** The organization's API key rules (hardening H6a), for each agent's key state. */
+  keyPolicy: KeyHygienePolicy;
 }
 
 /** Loads every display name an org-scoped view may need. */
 export async function loadLookups(organizationId: string, extraUserIds: string[] = [], ex: Executor = db): Promise<Lookups> {
-  const [agents, integrations, webhooks, grants] = await Promise.all([
+  const [agents, integrations, webhooks, grants, keyPolicy] = await Promise.all([
     agentRepo.listAgents(organizationId, ex),
     integrationRepo.integrationNames(organizationId, ex),
     webhookRepo.listWebhooks(organizationId, ex),
     grantRepo.listGrants(organizationId, {}, ex),
+    keyPolicyFor(organizationId),
   ]);
   const userIds = [...agents.map((a) => a.ownerUserId), ...grants.map((g) => g.createdBy), ...extraUserIds];
   const activeGrantsByAgent = new Map<string, number>();
@@ -42,6 +46,7 @@ export async function loadLookups(organizationId: string, extraUserIds: string[]
     webhooks: new Map(webhooks.map((w) => [w.id, w.name])),
     users: await orgRepo.userNames(userIds, ex),
     activeGrantsByAgent,
+    keyPolicy,
   };
 }
 
@@ -62,7 +67,7 @@ export function toAgent(a: AgentRecord, l: Lookups): Agent {
   // A previous key whose grace period is over is no longer shown.
   const graceOver = !rest.previousCredentialExpiresAt || Date.parse(rest.previousCredentialExpiresAt) <= Date.now();
   if (graceOver) Object.assign(rest, { previousCredentialKeyId: null, previousCredentialExpiresAt: null, previousCredentialLastUsedAt: null });
-  return { ...rest, ownerName: userName(l, a.ownerUserId), activeGrants: l.activeGrantsByAgent.get(a.id) ?? 0 };
+  return { ...rest, ownerName: userName(l, a.ownerUserId), activeGrants: l.activeGrantsByAgent.get(a.id) ?? 0, keyHygiene: agentKeyHygiene(a, l.keyPolicy) };
 }
 
 export function toIntegration(i: IntegrationRecord, l: Lookups): Integration {

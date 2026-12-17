@@ -48,7 +48,7 @@ async function main() {
       sessionLabel: process.env.TOKEN_VAULT_SESSION_LABEL || 'MCP session',
       traceparent: () => `00-${traceId}-${randomBytes(8).toString('hex')}-01`,
       organization: process.env.TOKEN_VAULT_ORG || undefined,
-      onKeyExpiry: (at) => console.error(`[token-vault-mcp] warning: this API key was rotated and stops working at ${at}. Set TOKEN_VAULT_API_KEY to the new key and restart.`),
+      onKeyExpiry: (at) => console.error(`[token-vault-mcp] warning: this API key stops working at ${at} (it was rotated, or it reaches the organization's maximum key age). Set TOKEN_VAULT_API_KEY to a new key and restart.`),
     });
   } catch (e) {
     console.error(`[token-vault-mcp] ${(e as Error).message}`);

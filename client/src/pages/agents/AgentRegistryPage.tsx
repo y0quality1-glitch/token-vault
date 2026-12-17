@@ -9,6 +9,7 @@ import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { EnvBadge, StatusBadge } from '@/components/ui/badge';
+import { KeyHygieneBadges } from '@/components/agent/KeyHygiene';
 import { Input, Select } from '@/components/ui/form';
 import { Callout, EmptyState, ErrorState, FormError } from '@/components/ui/feedback';
 import { Dialog } from '@/components/ui/dialog';
@@ -92,7 +93,7 @@ export function AgentRegistryPage() {
               { key: 'id', header: 'Agent ID', cell: (a) => <Mono>{a.id}</Mono>, hideBelow: 'lg' },
               { key: 'env', header: 'Environment', cell: (a) => <EnvBadge env={a.environment} />, hideBelow: 'md' },
               { key: 'owner', header: 'Owner', cell: (a) => <span>{a.ownerName}<span className="block text-xs text-slate-500">{a.ownerTeam}</span></span>, hideBelow: 'xl' },
-              { key: 'status', header: 'Status', cell: (a) => <StatusBadge status={a.status} /> },
+              { key: 'status', header: 'Status', cell: (a) => <span className="flex flex-wrap gap-1"><StatusBadge status={a.status} />{a.status === 'ACTIVE' && <KeyHygieneBadges state={a.keyHygiene} />}</span> },
               { key: 'grants', header: 'Active grants', cell: (a) => <span className="font-medium">{a.activeGrants}</span> },
               { key: 'last', header: 'Last access', cell: (a) => <span className="text-slate-500">{relativeTime(a.lastAccessAt)}</span>, hideBelow: 'md' },
               { key: 'created', header: 'Created', cell: (a) => <span className="text-slate-500">{formatDateTime(a.createdAt)}</span>, hideBelow: 'xl' },

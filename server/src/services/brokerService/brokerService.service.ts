@@ -1,4 +1,6 @@
-import { asSystem, setScopeOrganization } from '../../databases/scope';
+import { asSystem, currentSourceIp, setScopeOrganization } from '../../databases/scope';
+import { HttpError } from '../../lib/errors';
+import { agentKeyHygiene, keyPolicyFor, recordKeyUse, upcomingKeyExpiry } from '../agentService/keyHygiene';
 import { WORKLOAD_SESSION_PREFIX } from '@token-vault/shared';
 import { resolveWorkloadSession } from '../workloadIdentityService/workloadIdentityService.service';
 import { z } from 'zod';
@@ -244,7 +246,7 @@ export async function executeAgentRequest(ctx: ExecuteContext): Promise<{ status
   const token = /^Bearer\s+(\S+)$/i.exec(ctx.authorization ?? '')?.[1] ?? '';
   // A sub-agent authenticates with a delegation token; it acts as the delegating agent, narrowed.
   let delegation: DelegationContext | null = null;
-  let verified: { agent: AgentRecord | null; ok: boolean; previousKeyExpiresAt: string | null; reason?: string };
+  let verified: { agent: AgentRecord | null; ok: boolean; keyExpiresAt: string | null; reason?: string; maxAge?: boolean };
   if (token.startsWith(DELEGATION_TOKEN_PREFIX)) {
     const d = await resolveDelegationToken(token);
     if (!d.ok && d.delegation && d.agent) {
@@ -252,7 +254,7 @@ export async function executeAgentRequest(ctx: ExecuteContext): Promise<{ status
       viaDelegation = refOf(d.delegation);
       return respond({ ...base, status: 403, orgId: d.agent.organizationId, agent: d.agent, integration: null, operation: opGuess, resource: resGuess, decision: 'DENY', code: d.code, reason: d.reason, checks: [{ step: 1, name: CHECK_NAMES[0], passed: false, detail: d.reason }, ...skippedChecks(2)] });
     }
-    verified = d.ok ? { agent: d.agent, ok: true, previousKeyExpiresAt: null } : { agent: d.agent, ok: false, previousKeyExpiresAt: null, reason: d.reason };
+    verified = d.ok ? { agent: d.agent, ok: true, keyExpiresAt: null } : { agent: d.agent, ok: false, keyExpiresAt: null, reason: d.reason };
     if (d.ok) {
       delegation = d.ctx;
       viaDelegation = refOf(d.ctx.delegation);
@@ -260,7 +262,7 @@ export async function executeAgentRequest(ctx: ExecuteContext): Promise<{ status
   } else if (token.startsWith(WORKLOAD_SESSION_PREFIX)) {
     // A workload signed in with its platform identity: its session authenticates as the bound agent.
     const a = await resolveWorkloadSession(token);
-    verified = a ? { agent: a, ok: true, previousKeyExpiresAt: null } : { agent: null, ok: false, previousKeyExpiresAt: null, reason: 'Workload session is invalid, expired or ended; sign in again.' };
+    verified = a ? { agent: a, ok: true, keyExpiresAt: null } : { agent: null, ok: false, keyExpiresAt: null, reason: 'Workload session is invalid, expired or ended; sign in again.' };
   } else {
     verified = await verifyAgentKey(token);
   }
@@ -284,13 +286,13 @@ export async function executeAgentRequest(ctx: ExecuteContext): Promise<{ status
     });
   }
   await agentRepo.updateAgent(agent.id, { lastAccessAt: new Date().toISOString() });
-  if (verified.previousKeyExpiresAt) ctx.onPreviousKey?.(verified.previousKeyExpiresAt);
+  if (verified.keyExpiresAt) ctx.onPreviousKey?.(verified.keyExpiresAt);
   const orgId = agent.organizationId;
   const authCheck: DecisionCheck = {
     step: 1,
     name: CHECK_NAMES[0],
     passed: true,
-    detail: `Authenticated as ${agent.name} (${agent.id}) from ${delegation ? `delegation ${delegation.delegation.id} to sub-agent "${delegation.delegation.label}"` : 'credential'}${verified.previousKeyExpiresAt ? `; this key was rotated and stops working at ${verified.previousKeyExpiresAt}` : ''}`,
+    detail: `Authenticated as ${agent.name} (${agent.id}) from ${delegation ? `delegation ${delegation.delegation.id} to sub-agent "${delegation.delegation.label}"` : 'credential'}${verified.keyExpiresAt ? (verified.maxAge ? `; this key reaches the organization's maximum age and stops working at ${verified.keyExpiresAt}` : `; this key was rotated and stops working at ${verified.keyExpiresAt}`) : ''}`,
   };
 
   // ---- Request validation (malformed requests are denied and audited)
@@ -631,21 +633,32 @@ export async function budgetUsageFor(grants: GrantRecord[]): Promise<Map<string,
  * Checks an agent API key: the agent's current key, or the key replaced by its last
  * rotation while that rotation's grace period lasts (one hash verification either way).
  * `agent` is set whenever the key id is known, for audit attribution, even if the key fails.
+ * `keyExpiresAt`: when the key used stops working (a rotated key's grace period, or an enforced
+ * maximum age within two weeks), for the Token-Vault-Key-Expires header. `refused`: a valid key the
+ * organization's key rules refuse (too old or unused; hardening H6a), with the reason.
  */
-export async function verifyAgentKey(token: string): Promise<{ agent: AgentRecord | null; ok: boolean; previousKeyExpiresAt: string | null; reason?: string }> {
+export async function verifyAgentKey(token: string): Promise<{ agent: AgentRecord | null; ok: boolean; keyExpiresAt: string | null; reason?: string; refused?: boolean; maxAge?: boolean }> {
   const parsed = parseAgentCredential(token);
   // H4a: the key id names the agent before its organization is known; from then on the request acts in it.
   const agent = parsed ? await asSystem('agent key lookup', () => agentRepo.findAgentByKeyId(parsed.keyId)) : null;
-  if (!parsed || !agent) return { agent: null, ok: false, previousKeyExpiresAt: null };
+  if (!parsed || !agent) return { agent: null, ok: false, keyExpiresAt: null };
   setScopeOrganization(agent.organizationId);
-  if (agent.credentialKeyId === parsed.keyId) return { agent, ok: verifySecret(token, agent.credentialHash), previousKeyExpiresAt: null };
+  if (agent.credentialKeyId === parsed.keyId) {
+    if (!verifySecret(token, agent.credentialHash)) return { agent, ok: false, keyExpiresAt: null };
+    const policy = await keyPolicyFor(agent.organizationId);
+    const state = agentKeyHygiene(agent, policy);
+    if (state.refusedBecause) return { agent, ok: false, keyExpiresAt: null, reason: state.refusedBecause, refused: true };
+    await recordKeyUse(agent, currentSourceIp());
+    const expires = upcomingKeyExpiry(state, policy);
+    return { agent, ok: true, keyExpiresAt: expires, maxAge: !!expires };
+  }
   const until = agent.previousCredentialExpiresAt;
   if (!agent.previousCredentialHash || !until || Date.parse(until) <= Date.now()) {
-    return { agent, ok: false, previousKeyExpiresAt: null, reason: `Agent credential was rotated${until ? ` and its grace period ended at ${until}` : ''}; use the new key.` };
+    return { agent, ok: false, keyExpiresAt: null, reason: `Agent credential was rotated${until ? ` and its grace period ended at ${until}` : ''}; use the new key.` };
   }
-  if (!verifySecret(token, agent.previousCredentialHash)) return { agent, ok: false, previousKeyExpiresAt: null };
+  if (!verifySecret(token, agent.previousCredentialHash)) return { agent, ok: false, keyExpiresAt: null };
   await agentRepo.updateAgent(agent.id, { previousCredentialLastUsedAt: new Date().toISOString() });
-  return { agent, ok: true, previousKeyExpiresAt: until };
+  return { agent, ok: true, keyExpiresAt: until };
 }
 
 /**
@@ -657,8 +670,10 @@ export async function authenticate(authorization: string | undefined, onPrevious
   // A workload session (signed in with its platform identity) authenticates as its agent.
   if (token.startsWith(WORKLOAD_SESSION_PREFIX)) return resolveWorkloadSession(token);
   const v = await verifyAgentKey(token);
+  // A key the organization's key rules refuse: say why, so the owner knows to rotate it.
+  if (v.refused && v.reason) throw new HttpError(401, 'AGENT_UNAUTHENTICATED', v.reason);
   if (!v.ok || !v.agent) return null;
-  if (v.previousKeyExpiresAt) onPreviousKey?.(v.previousKeyExpiresAt);
+  if (v.keyExpiresAt) onPreviousKey?.(v.keyExpiresAt);
   return v.agent;
 }
 

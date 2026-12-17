@@ -28,13 +28,15 @@ export interface DbScope {
   orgId: string | null;
   /** Set: the work may cross organizations, for this reason (logged in tests and debugging). */
   system: string | null;
+  /** The caller's address (HTTP requests), e.g. to record where an API key was used from. */
+  sourceIp?: string | null;
 }
 
 const storage = new AsyncLocalStorage<DbScope>();
 
 /** Runs `fn` (an HTTP request) with no organization: it sees nothing until one is set. */
-export function requestScope<T>(fn: () => T): T {
-  return storage.run({ orgId: null, system: null }, fn);
+export function requestScope<T>(fn: () => T, sourceIp: string | null = null): T {
+  return storage.run({ orgId: null, system: null, sourceIp }, fn);
 }
 
 /** Sets the current request's organization (after authentication). Outside a request: no effect. */
@@ -45,16 +47,22 @@ export function setScopeOrganization(orgId: string | null): void {
 
 /** Runs `fn` as the system: it may read and write any organization's rows. Keep these narrow. */
 export function asSystem<T>(reason: string, fn: () => Promise<T>): Promise<T> {
-  return storage.run({ orgId: storage.getStore()?.orgId ?? null, system: reason }, fn);
+  const s = storage.getStore();
+  return storage.run({ orgId: s?.orgId ?? null, system: reason, sourceIp: s?.sourceIp ?? null }, fn);
 }
 
 /** Runs `fn` in one organization, e.g. to record an event for an organization the request names. */
 export function inOrganization<T>(orgId: string, fn: () => Promise<T>): Promise<T> {
-  return storage.run({ orgId, system: null }, fn);
+  return storage.run({ orgId, system: null, sourceIp: storage.getStore()?.sourceIp ?? null }, fn);
 }
 
 export function currentScope(): DbScope | undefined {
   return storage.getStore();
+}
+
+/** The current HTTP request's source address; null outside a request. */
+export function currentSourceIp(): string | null {
+  return storage.getStore()?.sourceIp ?? null;
 }
 
 /** The values a transaction states: outside any scope, the system. */

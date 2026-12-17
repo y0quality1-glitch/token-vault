@@ -4,6 +4,7 @@
 
 export type Role = 'OWNER' | 'VAULT_ADMIN' | 'SECURITY_ADMIN' | 'DEVELOPER' | 'AUDITOR';
 export type Environment = 'development' | 'staging' | 'production';
+import type { KeyHygieneState } from './alerts';
 export type ISODate = string;
 
 export interface Organization {
@@ -248,6 +249,11 @@ export interface Agent {
   previousCredentialExpiresAt: ISODate | null;
   /** Last time the previous key was used: when it stops changing, the agent has switched. */
   previousCredentialLastUsedAt: ISODate | null;
+  /** Hardening H6a: last use of the current key, and the address it came from (recorded at most once a minute per address). */
+  credentialLastUsedAt: ISODate | null;
+  credentialLastUsedIp: string | null;
+  /** The current key under the organization's key rules (Settings → Alerts): age, last use, whether it is refused. */
+  keyHygiene?: KeyHygieneState;
   status: AgentStatus;
   activeGrants: number;
   lastAccessAt: ISODate | null;
@@ -269,6 +275,8 @@ export interface ApiClient {
   agentStatus: AgentStatus;
   issuedAt: ISODate;
   lastUsedAt: ISODate | null;
+  lastUsedIp?: string | null;
+  keyHygiene?: KeyHygieneState;
 }
 
 // ---------------------------------------------------------------- Grants

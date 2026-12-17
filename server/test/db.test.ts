@@ -144,8 +144,8 @@ suite('PostgreSQL storage', () => {
       previousCredentialLastUsedAt: null,
     });
 
-    expect(await m.broker.verifyAgentKey(newCred.apiKey)).toMatchObject({ ok: true, previousKeyExpiresAt: null });
-    expect(await m.broker.verifyAgentKey(oldCred.apiKey)).toMatchObject({ ok: true, previousKeyExpiresAt: later });
+    expect(await m.broker.verifyAgentKey(newCred.apiKey)).toMatchObject({ ok: true, keyExpiresAt: null });
+    expect(await m.broker.verifyAgentKey(oldCred.apiKey)).toMatchObject({ ok: true, keyExpiresAt: later });
     expect((await m.repos.agentRepo.getAgent(IDS.demoOrg, IDS.agtAssistant))!.previousCredentialLastUsedAt).not.toBeNull();
 
     // The old key id with a wrong secret is still refused.

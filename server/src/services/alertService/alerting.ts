@@ -1,4 +1,4 @@
-import { ALERT_RULE_LABELS, alertSettingsWithDefaults, type AlertRule, type AlertSettings, type AlertSeverity, type WorkingHours } from '@token-vault/shared';
+import { ALERT_RULE_LABELS, alertSettingsWithDefaults, isKeyHygieneRule, keyHygienePolicy, keyHygieneState, type AlertRule, type AlertSettings, type AlertSeverity, type WorkingHours } from '@token-vault/shared';
 import { config } from '../../config';
 import { db, transaction, type Executor } from '../../databases/client';
 import { AgentEntity, AlertEntity, OrganizationEntity } from '../../entities';
@@ -11,6 +11,8 @@ import { enqueueAlertNotifications } from '../notificationService/notificationSe
  * since its last run: secret reads and refusals (security events) and agent requests (access log).
  * Rules: many secrets read in a short time, a new source address, activity outside working hours,
  * repeated refusals, and an agent that sets off two of those (an emergency-stop candidate).
+ * Hardening H6a adds two rules about the API keys themselves (an old key, an unused key); they look at
+ * the agents table on every run, not at activity, and never pause the agent.
  *
  * An alert is a row in `alerts`, a chained `alert.raised` security event, and a notification to the
  * channels that chose "Alert". A rule can also pause (disable) the agent. Each run re-reads the last
@@ -128,7 +130,7 @@ async function raise(run: Run, a: NewAlert): Promise<AlertEntity | null> {
   if (!inserted.length) return null;
 
   let paused = false;
-  if (run.settings.rules[a.rule].pauseAgent) {
+  if (run.settings.rules[a.rule].pauseAgent && !isKeyHygieneRule(a.rule)) {
     const r = await tx.createQueryBuilder().update(AgentEntity).set({ status: 'DISABLED' }).where('id = :id AND organization_id = :org AND status = :active', { id: a.agent.id, org: org.id, active: 'ACTIVE' }).execute();
     paused = !!r.affected;
     if (paused) {
@@ -254,11 +256,12 @@ async function offHours(run: Run, fresh: Activity[]) {
 async function emergencyStopCandidates(run: Run) {
   const s = run.settings.rules.emergency_stop_candidate;
   const w = s.windowMinutes! * MINUTE;
-  const agents = new Map(run.raised.filter((a) => a.rule !== 'emergency_stop_candidate').map((a) => [a.subjectId, a.subjectName]));
+  const counts = (a: AlertEntity) => a.rule !== 'emergency_stop_candidate' && !isKeyHygieneRule(a.rule);
+  const agents = new Map(run.raised.filter(counts).map((a) => [a.subjectId, a.subjectName]));
   for (const [agentId, agentName] of agents) {
     const recent = await run.tx.getRepository(AlertEntity).createQueryBuilder('a').where('a.organization_id = :org AND a.subject_id = :agent AND a.created_at > :since', { org: run.org.id, agent: agentId, since: iso(run.now - w) }).orderBy('a.created_at', 'ASC').getMany();
     if (recent.some((a) => a.rule === 'emergency_stop_candidate')) continue;
-    const rules = [...new Set(recent.map((a) => a.rule))];
+    const rules = [...new Set(recent.filter(counts).map((a) => a.rule))];
     if (rules.length < 2) continue;
     await raise(run, {
       rule: 'emergency_stop_candidate',
@@ -271,6 +274,47 @@ async function emergencyStopCandidates(run: Run) {
       windowEnd: run.now,
       dedupeKey: `emergency_stop_candidate:${agentId}:${recent[recent.length - 1]!.id}`,
     });
+  }
+}
+
+/**
+ * Old and unused API keys (hardening H6a): one alert per key for its age, and one per key and last use
+ * for going unused (so a key that is used again and then goes quiet again alerts again).
+ */
+async function keyHygiene(run: Run) {
+  const policy = keyHygienePolicy(run.settings);
+  if (policy.maxAgeDays === null && policy.unusedDays === null) return;
+  const agents = await run.tx.findBy(AgentEntity, { organizationId: run.org.id, status: 'ACTIVE' });
+  for (const agent of agents) {
+    const state = keyHygieneState({ issuedAt: agent.credentialIssuedAt, lastUsedAt: agent.credentialLastUsedAt }, policy, run.now);
+    const who = { id: agent.id, name: agent.name };
+    if (state.old) {
+      await raise(run, {
+        rule: 'key_age',
+        severity: policy.enforceAge ? 'critical' : 'warning',
+        agent: who,
+        title: `${agent.name}'s API key is ${state.ageDays} days old`,
+        detail: `The key tvak_${agent.credentialKeyId}_… was issued ${state.ageDays} days ago; the maximum is ${policy.maxAgeDays} days. ${policy.enforceAge ? 'It is refused until the agent owner rotates it' : 'Rotate it (Agents → agent → Rotate API credential)'}.`,
+        evidence: { keyId: agent.credentialKeyId, issuedAt: agent.credentialIssuedAt, ageDays: state.ageDays, maxAgeDays: policy.maxAgeDays, enforced: policy.enforceAge },
+        windowStart: Date.parse(agent.credentialIssuedAt),
+        windowEnd: run.now,
+        dedupeKey: `key_age:${agent.id}:${agent.credentialKeyId}`,
+      });
+    }
+    if (state.unused) {
+      const since = agent.credentialLastUsedAt ?? agent.credentialIssuedAt;
+      await raise(run, {
+        rule: 'key_unused',
+        severity: 'warning',
+        agent: who,
+        title: `${agent.name}'s API key has not been used for ${state.unusedDays} days`,
+        detail: `The key tvak_${agent.credentialKeyId}_… was ${agent.credentialLastUsedAt ? `last used ${state.unusedDays} days ago` : `issued ${state.unusedDays} days ago and never used`}. An unused key is one nobody watches: ${policy.enforceUnused ? 'it is refused until the agent owner rotates it' : 'rotate it, or disable the agent if it is no longer needed'}.`,
+        evidence: { keyId: agent.credentialKeyId, lastUsedAt: agent.credentialLastUsedAt, lastUsedIp: agent.credentialLastUsedIp, unusedDays: state.unusedDays, thresholdDays: policy.unusedDays, enforced: policy.enforceUnused },
+        windowStart: Date.parse(since),
+        windowEnd: run.now,
+        dedupeKey: `key_unused:${agent.id}:${agent.credentialKeyId}:${since}`,
+      });
+    }
   }
 }
 
@@ -298,6 +342,7 @@ export async function evaluateOrganization(orgId: string, now = Date.now()): Pro
       if (on('off_hours')) await offHours(run, fresh);
       if (on('emergency_stop_candidate') && run.raised.length) await emergencyStopCandidates(run);
     }
+    await keyHygiene(run);
     await tx.update(OrganizationEntity, { id: orgId }, { alertsScannedUntil: iso(now) });
     return run.raised;
   });
