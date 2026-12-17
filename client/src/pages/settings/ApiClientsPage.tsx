@@ -4,6 +4,7 @@ import type { ApiClient } from '@token-vault/shared';
 import { usePost } from '@/hooks/useApi';
 import { Card } from '@/components/ui/card';
 import { StatusBadge } from '@/components/ui/badge';
+import { KeyHygieneBadges } from '@/components/agent/KeyHygiene';
 import { Callout, EmptyState, ErrorState } from '@/components/ui/feedback';
 import { DataTable } from '@/components/ui/table';
 import { PageHeader } from '@/components/ui/navigation';
@@ -34,7 +35,8 @@ export function ApiClientsPage() {
               { key: 'agent', header: 'Agent', cell: (c) => <span className="font-medium text-slate-800">{c.agentName}</span> },
               { key: 'status', header: 'Agent status', cell: (c) => <StatusBadge status={c.agentStatus} /> },
               { key: 'issued', header: 'Issued', cell: (c) => <span className="text-slate-500">{formatDateTime(c.issuedAt)}</span>, hideBelow: 'md' },
-              { key: 'used', header: 'Last used', cell: (c) => <span className="text-slate-500">{relativeTime(c.lastUsedAt)}</span>, hideBelow: 'md' },
+              { key: 'used', header: 'Last used', cell: (c) => <span className="text-slate-500">{relativeTime(c.lastUsedAt)}{c.lastUsedIp ? <span className="block text-xs">from {c.lastUsedIp}</span> : null}</span>, hideBelow: 'md' },
+              { key: 'hygiene', header: 'Key rules', cell: (c) => <span className="flex flex-wrap gap-1"><KeyHygieneBadges state={c.keyHygiene} /></span>, hideBelow: 'lg' },
             ]}
           />
         </Card>

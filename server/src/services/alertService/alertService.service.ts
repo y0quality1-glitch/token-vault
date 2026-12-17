@@ -1,4 +1,4 @@
-import { ALERT_RULES, ALERT_RULE_KEYS, ALERT_RULE_LABELS, alertSettingsWithDefaults, type Alert, type AlertSettings, type AlertStatus, type SiemReader, type WorkingHours } from '@token-vault/shared';
+import { ALERT_RULES, ALERT_RULE_KEYS, ALERT_RULE_LABELS, alertSettingsWithDefaults, isKeyHygieneRule, type Alert, type AlertSettings, type AlertStatus, type SiemReader, type WorkingHours } from '@token-vault/shared';
 import { db, transaction } from '../../databases/client';
 import { AlertEntity, OrganizationEntity, SiemReaderEntity } from '../../entities';
 import { hashSecret } from '../../lib/crypto';
@@ -6,6 +6,7 @@ import { HttpError, badRequest, notFound } from '../../lib/errors';
 import { newId } from '../../lib/ids';
 import { recordEvent, userActor } from '../auditService/auditService.service';
 import type { OrgContext } from '../baseService';
+import { invalidateKeyPolicy } from '../agentService/keyHygiene';
 import { evaluateOrganization } from './alerting';
 import { generateSiemKey, maskSiemKey } from './siem';
 
@@ -43,7 +44,11 @@ export function parseAlertSettings(body: unknown): AlertSettings {
   for (const def of ALERT_RULES) {
     const r = (b.rules?.[def.rule] ?? {}) as Record<string, unknown>;
     const base = current.rules[def.rule];
-    const out = { ...base, enabled: r.enabled === undefined ? base.enabled : r.enabled === true, pauseAgent: r.pauseAgent === true };
+    const keyRule = isKeyHygieneRule(def.rule);
+    // The API key rules never pause the agent; instead they can refuse the key (enforce).
+    const out = { ...base, enabled: r.enabled === undefined ? base.enabled : r.enabled === true, pauseAgent: keyRule ? false : r.pauseAgent === true };
+    if (keyRule) out.enforce = r.enforce === true;
+    else if (r.enforce !== undefined) fields[`rules.${def.rule}.enforce`] = 'Only the API key rules can be enforced';
     if (def.threshold) {
       const v = r.threshold === undefined ? base.threshold : Number(r.threshold);
       if (!Number.isInteger(v) || v! < def.threshold.min || v! > def.threshold.max) fields[`rules.${def.rule}.threshold`] = `A whole number from ${def.threshold.min} to ${def.threshold.max}`;
@@ -81,7 +86,8 @@ export function parseAlertSettings(body: unknown): AlertSettings {
 
 /**
  * What a settings change relaxes (for dual control): a rule turned off, a higher threshold, a shorter
- * counting window, pausing turned off, working hours removed or widened. Null when it relaxes nothing.
+ * counting window, pausing or key enforcement turned off, working hours removed or widened. Null when
+ * it relaxes nothing.
  */
 export function alertSettingsRelaxed(before: AlertSettings, after: AlertSettings): string | null {
   const parts: string[] = [];
@@ -93,6 +99,7 @@ export function alertSettingsRelaxed(before: AlertSettings, after: AlertSettings
     if (b.threshold !== undefined && a.threshold !== undefined && a.threshold > b.threshold) parts.push(`raise "${label}" from ${b.threshold} to ${a.threshold}`);
     if ((rule === 'read_burst' || rule === 'repeated_refusals') && a.windowMinutes! < b.windowMinutes!) parts.push(`shorten the window of "${label}" to ${a.windowMinutes} minutes`);
     if (b.pauseAgent && !a.pauseAgent) parts.push(`stop pausing agents on "${label}"`);
+    if (b.enforce && !a.enforce) parts.push(`stop enforcing "${label}"`);
   }
   if (before.workingHours && !after.workingHours) parts.push('remove the working hours');
   else if (before.workingHours && after.workingHours) {
@@ -157,7 +164,7 @@ export default class AlertService {
 
   async saveSettings(ctx: OrgContext, body: unknown): Promise<AlertSettings> {
     const next = parseAlertSettings(body);
-    return transaction(async (tx) => {
+    const saved = await transaction(async (tx) => {
       const org = await tx.findOneBy(OrganizationEntity, { id: ctx.org.id });
       if (!org) throw notFound('Organization');
       const before = alertSettingsWithDefaults(org.alertSettings);
@@ -167,6 +174,8 @@ export default class AlertService {
       await recordEvent({ orgId: org.id, actor: userActor(ctx), eventType: 'organization.alert_settings_updated', target: { type: 'organization', id: org.id, name: org.name }, severity: relaxed ? 'warning' : 'info', metadata: { changedRules: changed, ...(relaxed ? { relaxed } : {}), workingHours: next.workingHours ? `${next.workingHours.start}–${next.workingHours.end} ${next.workingHours.timeZone}, days ${next.workingHours.days.join(',')}` : 'none' } }, tx);
       return next;
     });
+    invalidateKeyPolicy(ctx.org.id); // after the commit, so no request caches the old rules
+    return saved;
   }
 
   // ── SIEM readers ──────────────────────────────────────────────

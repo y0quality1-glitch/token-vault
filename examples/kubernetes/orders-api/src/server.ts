@@ -67,8 +67,8 @@ for (const name of ['SLACK_BOT_TOKEN', 'SLACK_TOKEN', 'STRIPE_SECRET_KEY', 'GITH
 }
 
 const tv = new TokenVault({
-  // Logged once per expiry, when a rotated key is still used during its grace period.
-  onKeyExpiry: (at) => console.warn(`[orders-api] this Token Vault key was rotated and stops working at ${at}; the ExternalSecret should deliver the new key, then restart the pods`),
+  // Logged once per expiry: a rotated key still used in its grace period, or a key nearing the enforced maximum age.
+  onKeyExpiry: (at) => console.warn(`[orders-api] this Token Vault key stops working at ${at}; rotate it so the ExternalSecret delivers a new key, then restart the pods`),
 });
 
 // ---------------------------------------------------------------- HTTP

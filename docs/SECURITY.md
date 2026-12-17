@@ -1,6 +1,6 @@
 # Security: threat model and hardening plan
 
-Status: assessment of the code on `main` (Secret Management phases 1–8), and a hardening phase in progress: **H1a** (two-step sign-in with authenticator apps, step-up, sessions, throttling), **H1b passkeys** and **H2** (decisions the webhook checks), **H3** (dual control and shared rate limits), **H4a** (row-level security and separate database roles), **H4b** (audit anchoring), **H4c** (alerts and SIEM export), **H1c** (single sign-on with OpenID Connect) and the CI part of **H5** are done.
+Status: assessment of the code on `main` (Secret Management phases 1–8), and a hardening phase in progress: **H1a** (two-step sign-in with authenticator apps, step-up, sessions, throttling), **H1b passkeys** and **H2** (decisions the webhook checks), **H3** (dual control and shared rate limits), **H4a** (row-level security and separate database roles), **H4b** (audit anchoring), **H4c** (alerts and SIEM export), **H1c** (single sign-on with OpenID Connect), the CI part of **H5** and **H6a** (agent API key hygiene) are done. **H6b** (developer sign-in for tools on a person's machine) is next.
 
 ## Summary
 
@@ -74,7 +74,7 @@ The most important boundary is the one between the control plane and the webhook
 | | Session theft (XSS, CSRF) | httpOnly + SameSite=Strict cookie, helmet headers, no CORS, React escaping | Session lasts 8 hours with no idle timeout; no re-authentication before reveals (G1) |
 | **Outside attacker, agent API** | Brute-forcing keys | 192-bit random secrets, scrypt verification | No global rate limit on failed agent authentication (G4) |
 | | Workload token forgery | Asymmetric signatures only, issuer, audience, expiry and lifetime checks, binding match, rate limit per address | JWKS from allow-listed hosts only; private addresses refused |
-| **Stolen agent key** | Reads what the agent may | Grants (fields, versions, source IPs), secret policies, approvals, emergency stop, audit; alerts on bursts, new addresses, off-hours use and refusals, optionally pausing the agent (H4c) | A thief who stays under the thresholds, at the agent's usual address and hours, raises no alert |
+| **Stolen agent key** | Reads what the agent may | Grants (fields, versions, source IPs), secret policies, approvals, emergency stop, audit; alerts on bursts, new addresses, off-hours use and refusals, optionally pausing the agent (H4c); a maximum key age and an unused-key limit, alerting or enforced (H6a); each key's last use and address shown | A thief who stays under the thresholds, at the agent's usual address and hours, raises no alert; a key is usable until it ages out or is rotated |
 | **Malicious member (insider)** | Owner or Vault Admin reveals values | Role checks; every reveal audited with the reason | One person can reveal any value alone (G6) |
 | | Collusion: a Developer creates an agent and a Security Admin grants it secrets | Separate roles; grants audited | No second-person rule on grants to production secrets (G6) |
 | | Approving their own agent's requests | Blocked: the agent's owner can't approve | — |
@@ -208,6 +208,29 @@ Five steps. Each ends like the earlier phases: tests at every level, documentati
 - **Threat model review** with the penetration testers; this document updated with the results.
 - **Done when:** CI blocks on high-severity findings, and the penetration test report has no open high or critical findings.
 - **Status:** the CI part is built (see "Security checks in CI" below). The penetration test and the threat model review are external and not started.
+
+### H6. Agent credentials
+
+An API key is a long-lived bearer secret. It often ends up in a `.env` file or a shell profile on a developer's machine, where any process running as that person can read it. H6 narrows that in two steps.
+
+#### H6a. Key hygiene
+
+*Status: built.*
+
+- **Last use:** every use of an agent's current key records the time and the source address, on every agent API route (at most once a minute per address). The agent page, the agent list and **Settings → API clients** show it.
+- **Rules,** under **Settings → Alerts & SIEM**, next to the activity rules:
+  - *an old API key*: issued 90 days ago or more (7 to 730);
+  - *an unused API key*: not used for 30 days (7 to 365), counted from its last use, or from its issue date if it was never used.
+
+  Each raises one alert per key: one for its age, and one for each quiet spell. The alerts never pause the agent, and they don't count towards an emergency-stop candidate.
+- **Enforcement** is off by default (warn first), so an upgrade breaks nothing. An Owner or Security Administrator can turn it on per rule. A key the rule covers is then refused with a 401 that says why, and the refusal is audited, until the agent owner rotates the key. A refused attempt doesn't count as a use. Nothing rewrites keys in the background, so turning enforcement off restores them at once. Before saving, the settings page shows which active agents' keys each rule covers now.
+- **Notice:** when an enforced maximum age is two weeks away or less, responses carry `Token-Vault-Key-Expires`, as during a rotation grace period. The SDK reports it (`onKeyExpiry`), and the MCP server logs a warning.
+- **Relaxing** the rules (a longer age, more unused days, turning a rule or its enforcement off) needs a second person when dual control covers alert rules.
+- **Limits:** a key is still a bearer secret until it ages out. The rules are read once per 30 seconds per instance, so another instance can take that long to apply a change. Agents that sign in with workload identity don't need their key: let it go unused, and enforcement will turn it off.
+
+#### H6b. Developer sign-in (next)
+
+Tools on a person's machine (the CLI, the MCP server in an editor) sign in as that person, with single sign-on and two-step sign-in, instead of holding a `tvak_` key. The person picks an agent they may use, and the session acts as that agent for that person: both the agent's grants and the person's membership apply, and the audit shows both. Tokens are short-lived and kept in the operating system's keychain.
 
 ### Later, if customers need it
 

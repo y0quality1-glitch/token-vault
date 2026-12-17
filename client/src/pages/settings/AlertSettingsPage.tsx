@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { BellRing, Plug } from 'lucide-react';
-import { ALERT_RULES, PERMISSIONS, type AlertRule, type AlertSettings, type SiemReader, type WorkingHours } from '@token-vault/shared';
+import { ALERT_RULES, PERMISSIONS, isKeyHygieneRule, keyHygienePolicy, keyHygieneState, type AlertRule, type AlertSettings, type ApiClient, type SiemReader, type WorkingHours } from '@token-vault/shared';
 import { useAuth } from '@/context/AuthContext';
 import { usePost } from '@/hooks/useApi';
 import { ApiError, api } from '@/lib/api';
@@ -25,6 +25,7 @@ export function AlertSettingsPage() {
   const { can } = useAuth();
   const manage = can(PERMISSIONS.ALERT_MANAGE);
   const { data, error, loading, reload } = usePost<AlertSettings>('/alert/getSettings');
+  const keys = usePost<{ items: ApiClient[] }>('/apiClient/getall');
   const [form, setForm] = useState<AlertSettings | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<ApiError | null>(null);
@@ -41,6 +42,11 @@ export function AlertSettingsPage() {
   const hours = form.workingHours;
   const setHours = (patch: Partial<WorkingHours>) => setForm((f) => (f && f.workingHours ? { ...f, workingHours: { ...f.workingHours, ...patch } } : f));
   const fieldError = (k: string) => saveError?.fieldErrors?.[k];
+  // Hardening H6a: what the key rules as they stand in the form would do to the keys in use now.
+  const policy = keyHygienePolicy(form);
+  const activeKeys = (keys.data?.items ?? []).filter((k) => k.agentStatus === 'ACTIVE');
+  const keyStates = activeKeys.map((k) => ({ k, s: keyHygieneState({ issuedAt: k.issuedAt, lastUsedAt: k.lastUsedAt }, policy) }));
+  const flagged = (rule: AlertRule) => keyStates.filter(({ s }) => (rule === 'key_age' ? s.old : s.unused));
 
   async function save() {
     setSaving(true);
@@ -91,8 +97,19 @@ export function AlertSettingsPage() {
                         )}
                       </Field>
                     )}
-                    <Checkbox checked={r.pauseAgent} onChange={(v) => setRule(def.rule, { pauseAgent: v })} disabled={!manage} label="Pause the agent" description="Disable it when this rule fires; someone enables it again." testId={`${def.rule}-pause`} />
+                    {isKeyHygieneRule(def.rule) ? (
+                      <Checkbox checked={!!r.enforce} onChange={(v) => setRule(def.rule, { enforce: v })} disabled={!manage} label="Refuse such keys" description="Requests with them fail until the agent owner rotates the key. Off: alerts only." testId={`${def.rule}-enforce`} />
+                    ) : (
+                      <Checkbox checked={r.pauseAgent} onChange={(v) => setRule(def.rule, { pauseAgent: v })} disabled={!manage} label="Pause the agent" description="Disable it when this rule fires; someone enables it again." testId={`${def.rule}-pause`} />
+                    )}
                   </div>
+                )}
+                {isKeyHygieneRule(def.rule) && r.enabled && keys.data && (
+                  <p className={`mt-2 text-xs ${flagged(def.rule).length && r.enforce ? 'text-red-700' : 'text-slate-500'}`} data-testid={`${def.rule}-preview`}>
+                    {flagged(def.rule).length
+                      ? `${flagged(def.rule).length} of ${activeKeys.length} active agents' keys fall under this rule now${r.enforce ? ' and would be refused' : ''}: ${flagged(def.rule).map(({ k }) => k.agentName).slice(0, 5).join(', ')}${flagged(def.rule).length > 5 ? ', …' : ''}.`
+                      : `None of the ${activeKeys.length} active agents' keys fall under this rule now.`}
+                  </p>
                 )}
                 {def.rule === 'off_hours' && r.enabled && !hours && <p className="mt-2 text-xs text-amber-700">Set working hours below to use this rule.</p>}
               </div>

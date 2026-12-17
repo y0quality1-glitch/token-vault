@@ -1,4 +1,5 @@
 import { DelegationsCard } from '@/components/grant/DelegationsCard';
+import { KeyHygieneBadges, keyHygieneNote } from '@/components/agent/KeyHygiene';
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Ban, Bot, KeyRound, Power, RefreshCw, ShieldOff } from 'lucide-react';
@@ -139,9 +140,21 @@ export function AgentDetailPage() {
                 items={[
                   { label: 'Key', value: <Mono>{a.maskedKey}</Mono> },
                   { label: 'Key ID', value: a.credentialKeyId, mono: true },
-                  { label: 'Issued', value: formatDateTime(a.credentialIssuedAt) },
+                  { label: 'Issued', value: `${formatDateTime(a.credentialIssuedAt)} (${relativeTime(a.credentialIssuedAt)})` },
+                  { label: 'Last used', value: a.credentialLastUsedAt ? `${relativeTime(a.credentialLastUsedAt)}${a.credentialLastUsedIp ? ` from ${a.credentialLastUsedIp}` : ''}` : 'Not used yet' },
                 ]}
               />
+              <div className="flex flex-wrap gap-2" data-testid="key-hygiene">
+                <KeyHygieneBadges state={a.keyHygiene} />
+              </div>
+              {(() => {
+                const note = keyHygieneNote(a.keyHygiene);
+                return note ? (
+                  <div className={note.tone === 'red' ? 'rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900' : 'rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900'} data-testid="key-hygiene-note">
+                    {note.text}
+                  </div>
+                ) : null;
+              })()}
               {a.previousCredentialKeyId && a.previousCredentialExpiresAt && (
                 <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-testid="previous-key">
                   <p className="font-medium">Old key still accepted until {formatDateTime(a.previousCredentialExpiresAt)}</p>

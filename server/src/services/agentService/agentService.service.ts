@@ -12,6 +12,7 @@ import type { AdminContext } from '../../types/express';
 import { AgentEntity } from '../../entities';
 import { BaseServices } from '../baseService';
 import { recordEvent, userActor } from '../auditService/auditService.service';
+import { agentKeyHygiene, keyPolicyFor } from './keyHygiene';
 
 type OrgContext = AdminContext & { org: { id: string } };
 
@@ -33,6 +34,8 @@ function issueCredential(previous?: { keyId: string; hash: string; graceMinutes:
       previousCredentialHash: grace ? previous.hash : null,
       previousCredentialExpiresAt: grace ? new Date(Date.parse(issuedAt) + previous.graceMinutes * 60_000).toISOString() : null,
       previousCredentialLastUsedAt: null,
+      credentialLastUsedAt: null,
+      credentialLastUsedIp: null,
     },
     credential: { apiKey: cred.apiKey, keyId: cred.keyId, issuedAt } satisfies IssuedCredential,
   };
@@ -179,6 +182,7 @@ export default class AgentService extends BaseServices<AgentEntity, Agent> {
 
   /** API Clients: metadata about issued agent credentials (never the secret). */
   async listApiClients(orgId: string) {
+    const policy = await keyPolicyFor(orgId);
     const items: ApiClient[] = (await agentRepo.listAgents(orgId)).map((a) => ({
       keyId: a.credentialKeyId,
       maskedKey: maskAgentKey(a.credentialKeyId),
@@ -186,7 +190,9 @@ export default class AgentService extends BaseServices<AgentEntity, Agent> {
       agentName: a.name,
       agentStatus: a.status,
       issuedAt: a.credentialIssuedAt,
-      lastUsedAt: a.lastAccessAt,
+      lastUsedAt: a.credentialLastUsedAt,
+      lastUsedIp: a.credentialLastUsedIp,
+      keyHygiene: agentKeyHygiene(a, policy),
     }));
     return { items };
   }

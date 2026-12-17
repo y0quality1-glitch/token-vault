@@ -115,14 +115,14 @@ Authenticated with the `tv_session` httpOnly cookie, which is set by `POST /auth
 | POST | `/integration/oauthCancel` | `integration:manage` | `{state}`: discard a pending connection |
 | POST | `/integration/disable` · `/integration/enable` | `integration:manage` | `{id}` |
 | DELETE | `/integration/delete/:id` | `integration:manage` | webhook crypto-shreds the credential; grants are revoked |
-| POST | `/agent/getall` · GET `/agent/getbyid/:id` | any role | |
+| POST | `/agent/getall` · GET `/agent/getbyid/:id` | any role | Each agent has `credentialLastUsedAt` and `credentialLastUsedIp` (the current key's last use) and `keyHygiene` `{ageDays, unusedDays, oldAt, unusedAt, old, unused, refusedBecause}` under the organization's key rules |
 | POST | `/agent/save` | `agent:manage` | create (no `id`): returns `{agent, credential: {apiKey, keyId, issuedAt}}`. **The key is shown once** |
 | POST | `/agent/save` | `agent:manage` (owner) | with `id`: update |
 | POST | `/agent/rotateCredential` | `agent:manage` (owner) | `{id, graceMinutes?}` (0–1440, default 0): how long the old key keeps working; returns the new key once |
 | POST | `/agent/revokePreviousCredential` | `agent:manage` (owner) | `{id}`: ends the grace period: the old key stops working now |
 | POST | `/agent/disable` · `/agent/enable` | `agent:manage` (owner) | `{id}` |
 | POST | `/agent/revokeGrants` | `grant:revoke` | `{id, …}` |
-| POST | `/apiClient/getall` | any role | key IDs and masked keys only |
+| POST | `/apiClient/getall` | any role | key IDs and masked keys only, with `lastUsedAt`, `lastUsedIp` and `keyHygiene` |
 | POST | `/grant/getall` | any role | `{status?, agentId?, integrationId?}` |
 | POST | `/grant/savemulti` | `grant:manage` | one agent, several applications: `{agentId, items: [{integrationId, scopes, repositories, name?}] (1–10, each integration once), validFrom, expiresAt, rateLimitPerMinute, …}` with the same shared fields as `/grant/save`. Creates one grant per item, all or none; a problem is reported as `items.<n>.<field>`. Default names: "<agent> → <integration>". 201 `{items: GrantDetail[]}` |
 | POST | `/grant/save` | `grant:manage` | optional budgets `maxRequestsPerDay` (rolling 24 h) and `maxWritesPerHour` (rolling hour); `null` = no limit; `onBehalfOf` (`ALLOWED` default, `REQUIRED`, `NOT_ALLOWED`) and `allowedUserGroups` for acting on behalf of users |
@@ -167,7 +167,7 @@ Authenticated with the `tv_session` httpOnly cookie, which is set by `POST /auth
 | GET | `/alert/getbyid/:id` | `audit:read` | one alert: rule, severity, agent, title, detail, evidence (counts, addresses, secret names; never a value), window, `agentPaused`, who acknowledged and resolved it |
 | POST | `/alert/acknowledge` · `/alert/resolve` | `alert:manage` | `{id, note?}`; 409 once resolved (or, to acknowledge, once acknowledged). Audited as `alert.acknowledged` / `alert.resolved` |
 | POST | `/alert/checkNow` | `alert:manage` | runs the rules for this organization now → `{raised}` (the job runs every `ALERT_INTERVAL_MS` anyway) |
-| POST | `/alert/getSettings` · `/alert/saveSettings` | `audit:read` · `alert:manage` + recent MFA | `{rules: {read_burst, new_source_address, off_hours, repeated_refusals, emergency_stop_candidate: {enabled, threshold?, windowMinutes?, pauseAgent}}, workingHours: {days: [1–7], start: "HH:MM", end: "HH:MM", timeZone} \| null}`; 400 names each bad field. Relaxing a rule is held for a second person when dual control covers `security_settings` |
+| POST | `/alert/getSettings` · `/alert/saveSettings` | `audit:read` · `alert:manage` + recent MFA | `{rules: {read_burst, new_source_address, off_hours, repeated_refusals, key_age, key_unused, emergency_stop_candidate: {enabled, threshold?, windowMinutes?, pauseAgent, enforce?}}, workingHours: {days: [1–7], start: "HH:MM", end: "HH:MM", timeZone} \| null}`; `key_age` and `key_unused` (days) take `enforce` instead of `pauseAgent`: refuse such agent keys until rotated; `enforce` on another rule is a 400. 400 names each bad field. Relaxing a rule (including turning enforcement off) is held for a second person when dual control covers `security_settings` |
 | POST | `/alert/getReaders` · `/alert/createReader` · `/alert/revokeReader` | `alert:manage` (create: + recent MFA, dual control `security_settings`) | SIEM readers; `{name}` → 201 `{reader, key}` (the key `tvsr_…` is returned once); `{id}` |
 | POST | `/accessReview/getdata` | any role | active grants with review status, 30-day usage, due / unused / expiring counts (`{summary: "1"}` for counts only) |
 | POST | `/accessReview/certify` | `grant:revoke` | `{grantIds[], note?}`: records the review and restarts the 30-day interval. Revoke with `/grant/revoke` |
@@ -245,7 +245,7 @@ Response (the same shape for allow and deny):
 
 In `SHORT_LIVED_CREDENTIAL` mode, `authorization.credential` adds the token the customer webhook issued: `{type, token, token_type: "Bearer", expires_at, repositories?, permissions?, scopes?}`. The audit records what was issued (`execution.credential`), never the token. The decision token is a compact JWS (`alg: EdDSA`, `typ: tv-decision+jwt`) with the claims `iss`, `sub` (agent), `jti` (request id), `iat`, `exp`, `org_id`, `integration_id`, `provider`, `operation`, `resource`, `input_sha256` (SHA-256 of the input as canonical JSON, keys sorted), `mode`, and when they apply `on_behalf_of`, `delegation_id`, `approval_id`. Verify it with the keys at `GET /.well-known/jwks.json` (public, cached 5 minutes), or with the SDK's `verifyDecisionToken`. A Filter responses policy can't apply outside Brokered mode, so a request it covers is denied with `FILTER_NEEDS_BROKERED` (403).
 
-HTTP status codes: 200 allowed · 202 waiting for human approval · 400 malformed or unknown operation · 401 unauthenticated · 403 denied (including `APPROVAL_REJECTED`, `EMERGENCY_STOP` and the `USER_*` codes) · 404 unknown integration · 409 `APPROVAL_INVALID` · 429 rate limited or `BUDGET_EXCEEDED` · 502 upstream error · 503 webhook unavailable.
+HTTP status codes: 200 allowed · 202 waiting for human approval · 400 malformed or unknown operation · 401 unauthenticated (including a key the organization's key rules refuse; the reason says to rotate it) · 403 denied (including `APPROVAL_REJECTED`, `EMERGENCY_STOP` and the `USER_*` codes) · 404 unknown integration · 409 `APPROVAL_INVALID` · 429 rate limited or `BUDGET_EXCEEDED` · 502 upstream error · 503 webhook unavailable.
 
 **Human approval.** When a `REQUIRE_APPROVAL` policy matches a request that every other check allows, nothing runs. The response is HTTP 202 with `decision: "DENY"`, `decision_code: "APPROVAL_REQUIRED"` and:
 
