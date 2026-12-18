@@ -43,7 +43,7 @@ test.describe.serial('demo script: first-time setup to revocation (Sandbox Organ
   });
 
   test('4. connect GitHub through the customer webhook', async () => {
-    await page.getByRole('button', { name: 'Connect', exact: true }).first().click();
+    await page.getByTestId('catalog-github').getByRole('button', { name: 'Connect', exact: true }).click();
     await page.locator('#displayName').fill('Demo GitHub');
     await page.locator('#accountLabel').fill('demo-org');
     await page.getByRole('button', { name: /^Personal Access Token/i }).click();

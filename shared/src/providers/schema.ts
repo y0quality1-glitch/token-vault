@@ -25,10 +25,21 @@ const fieldSpec = z.union([
       decode: z.enum(['base64']).optional(),
       /** For an array of objects: keep only this property of each element. */
       pluck: z.string().min(1).max(100).optional(),
+      /**
+       * For an array of objects nested in the response (e.g. {"data": [...]}): keep only these
+       * properties of each element (output name → dot path), for at most `limit` elements.
+       */
+      items: z
+        .record(z.string().regex(NAME), z.string().min(1).max(200))
+        .refine((f) => Object.keys(f).length > 0 && Object.keys(f).length <= 30, 'between 1 and 30 item fields')
+        .optional(),
+      limit: z.number().int().positive().max(100).optional(),
       maxLength: z.number().int().positive().max(1_000_000).optional(),
     })
     .strict()
-    .refine((f) => (f.path === undefined) !== (f.const === undefined), 'set exactly one of path or const'),
+    .refine((f) => (f.path === undefined) !== (f.const === undefined), 'set exactly one of path or const')
+    .refine((f) => !(f.items && f.pluck), 'use either items or pluck, not both')
+    .refine((f) => f.limit === undefined || f.items !== undefined, 'limit only applies with items'),
 ]);
 export type FieldSpec = z.infer<typeof fieldSpec>;
 
