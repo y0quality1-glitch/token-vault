@@ -1,9 +1,10 @@
 import type { SelectQueryBuilder } from 'typeorm';
-import { PERMISSIONS, roleHas, type Agent, type ApiClient, type IssuedCredential } from '@token-vault/shared';
+import { PERMISSIONS, type Agent, type ApiClient, type IssuedCredential } from '@token-vault/shared';
 import { transaction } from '../../databases/client';
 import type { AgentDto } from '../../databases/repository/agent/agent.dto';
 import { generateAgentCredential, maskAgentKey } from '../../lib/crypto';
 import { conflict, forbidden, notFound } from '../../lib/errors';
+import { ctxHas, ownerIdOf } from '../../lib/permissions';
 import { newId } from '../../lib/ids';
 import { agentRepo, auditRepo, grantRepo } from '../../store/repos';
 import type { AgentRecord } from '../../store/types';
@@ -43,8 +44,8 @@ function issueCredential(previous?: { keyId: string; hash: string; graceMinutes:
 
 /** Developers may manage only agents they own; Owner may manage any agent. */
 function assertCanManage(ctx: AdminContext, agent: AgentRecord) {
-  if (roleHas(ctx.role, PERMISSIONS.AGENT_MANAGE_ANY)) return;
-  if (agent.ownerUserId !== ctx.user.id) throw forbidden('Developers can only manage agents they own');
+  if (ctxHas(ctx, PERMISSIONS.AGENT_MANAGE_ANY)) return;
+  if (agent.ownerUserId !== ownerIdOf(ctx)) throw forbidden('Developers can only manage agents they own');
 }
 
 /** Agents (machine identities) and their API credentials. */
@@ -99,7 +100,7 @@ export default class AgentService extends BaseServices<AgentEntity, Agent> {
       const agent = await transaction(async (tx) => {
         if ((await agentRepo.listAgents(ctx.org.id, tx)).some((a) => a.name.toLowerCase() === fields.name.toLowerCase())) throw conflict('An agent with that name already exists');
         const now = new Date().toISOString();
-        const created = await agentRepo.insertAgent({ id: newId('agt'), organizationId: ctx.org.id, developerSignIn: false, ...fields, agentType: body.agentType!, ownerUserId: ctx.user.id, ...patch, status: 'ACTIVE', lastAccessAt: null, createdAt: now }, tx);
+        const created = await agentRepo.insertAgent({ id: newId('agt'), organizationId: ctx.org.id, developerSignIn: false, ...fields, agentType: body.agentType!, ownerUserId: ownerIdOf(ctx), ...patch, status: 'ACTIVE', lastAccessAt: null, createdAt: now }, tx);
         await recordEvent({ orgId: ctx.org.id, actor: userActor(ctx), eventType: 'agent.registered', target: { type: 'agent', id: created.id, name: created.name }, metadata: { agentType: created.agentType, environment: created.environment, keyId: credential.keyId } }, tx);
         return created;
       });

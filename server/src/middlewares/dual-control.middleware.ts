@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
-import { MFA_ADMIN_ROLES, alertSettingsWithDefaults, canonicalJson, type DualControlKind } from '@token-vault/shared';
+import { MANAGEMENT_KEY_APPROVAL_KINDS, MFA_ADMIN_ROLES, alertSettingsWithDefaults, canonicalJson, type DualControlKind } from '@token-vault/shared';
 import { GenericResponse } from '../core/GenericResponse';
 import { db } from '../databases/client';
 import { AdminApprovalEntity, OrganizationEntity, PolicyEntity, SecretEntity } from '../entities';
 import { newId } from '../lib/ids';
-import { recordEvent } from '../services/auditService/auditService.service';
+import { recordEvent, userActor } from '../services/auditService/auditService.service';
 import { alertSettingsRelaxed, parseAlertSettings } from '../services/alertService/alertService.service';
 
 /**
@@ -17,6 +17,10 @@ import { alertSettingsRelaxed, parseAlertSettings } from '../services/alertServi
  *
  * Place after permission, step-up and validation checks, so only requests that would otherwise run
  * are held. `applies` returns a one-line summary when this request falls under the kind, else null.
+ *
+ * A management key (admin SDK) is always held for the kinds in MANAGEMENT_KEY_APPROVAL_KINDS (revealing
+ * production secrets, granting them, weakening policies), whatever the organization chose for people:
+ * it has no second factor to step up with. The key replays the request the same way once approved.
  */
 export const PENDING_TTL_MS = 24 * 3_600_000;
 export const APPROVED_TTL_MS = 3_600_000;
@@ -29,13 +33,14 @@ export function dualControl(kind: DualControlKind, applies: (req: Request) => Pr
   return async (req: Request, res: Response, next: NextFunction) => {
     try {
       const ctx = req.ctx!;
-      if (!ctx.org?.dualControl?.includes(kind)) return next();
+      const forKey = !!ctx.managementKey && (MANAGEMENT_KEY_APPROVAL_KINDS as readonly string[]).includes(kind);
+      if (!ctx.org || (!ctx.org.dualControl?.includes(kind) && !forKey)) return next();
       const summary = await applies(req);
       if (!summary) return next();
       const path = pathOf(req);
       const body = JSON.parse(JSON.stringify(req.body ?? {}));
       const digest = digestOf(req.method, path, body);
-      const actor = { type: 'USER' as const, id: ctx.user.id, name: ctx.user.fullName };
+      const actor = userActor(ctx);
       const given = req.headers['x-tv-approval-id'];
       if (typeof given === 'string' && given) {
         // Single use: only one request can turn the approval into USED.
@@ -89,7 +94,9 @@ export function dualControl(kind: DualControlKind, applies: (req: Request) => Pr
           kind,
           summary: row.summary,
           expires_at: row.expiresAt,
-          reason: `${ctx.org.name} requires a second person to approve this: ${row.summary}. Another member who can approve (Owner or Security Admin) decides under Settings → Admin approvals.`,
+          reason: ctx.managementKey
+            ? `A person must approve this before a management key can do it: ${row.summary}. A member who can approve (Owner or Security Admin) decides under Settings → Admin approvals; then send the same request again with x-tv-approval-id.`
+            : `${ctx.org.name} requires a second person to approve this: ${row.summary}. Another member who can approve (Owner or Security Admin) decides under Settings → Admin approvals.`,
         }),
       );
     } catch (e) {

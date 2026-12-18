@@ -12,7 +12,9 @@ export interface Actor {
   name: string;
 }
 
-export function userActor(ctx: Pick<AdminContext, 'user'>): Actor {
+export function userActor(ctx: Pick<AdminContext, 'user' | 'managementKey'>): Actor {
+  // Admin SDK: the key acts, and the audit names it (its creator is in the key's own records).
+  if (ctx.managementKey) return { type: 'MANAGEMENT_KEY', id: ctx.managementKey.id, name: `${ctx.managementKey.name} (management key)` };
   return { type: 'USER', id: ctx.user.id, name: ctx.user.fullName };
 }
 

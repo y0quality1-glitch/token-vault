@@ -100,6 +100,8 @@ npm run mcp:config
 
 This prints ready-to-paste configuration for Claude Code and Claude Desktop. Revoke the grant and the agent's next tool call is denied. When an agent is denied, it can **request time-limited access**. A Security Administrator approves or rejects the request under **Access Management → Access Requests**, and an approval becomes an expiring grant. For risky operations, a **Require approval** policy holds a granted request until a human approves that exact request under **Access Management → Approvals**; the agent then runs it once. Policies can also check what a request contains (**argument rules**, e.g. deny issue titles that mention a password), grants can carry **budgets** (requests per 24 hours, writes per hour), and an **emergency stop** on the Overview denies every agent request in the organization until it is lifted. See [docs/AGENTS.md](docs/AGENTS.md).
 
+**Manage Token Vault from your own platform:** an Owner creates a **management key** under **Settings → Management keys**, and the admin SDK (`TokenVaultAdmin` in `sdk/`) or plain HTTP calls the admin API with it: integrations, secrets, agents and grants, policies, audit and alerts. Revealing or granting production secrets and weakening policies wait for a person under **Settings → Admin approvals**. See [docs/ADMIN_SDK.md](docs/ADMIN_SDK.md).
+
 ### Deploying Token Vault
 
 Container images for all five services, a full-stack Docker Compose setup (`node deploy/compose/generate-env.mjs`, then `docker compose -f deploy/compose/docker-compose.yml up -d --build --wait`), Kubernetes manifests with External Secrets, and a smoke test: see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).

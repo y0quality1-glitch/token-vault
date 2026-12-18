@@ -15,7 +15,7 @@ export const alertView = (a: AlertEntity): Alert => ({
   rule: a.rule,
   severity: a.severity,
   status: a.status,
-  subject: { type: 'agent', id: a.subjectId, name: a.subjectName },
+  subject: { type: a.subjectType ?? 'agent', id: a.subjectId, name: a.subjectName },
   title: a.title,
   detail: a.detail,
   evidence: a.evidence,

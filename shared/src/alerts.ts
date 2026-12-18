@@ -116,7 +116,8 @@ export interface Alert {
   rule: AlertRule;
   severity: AlertSeverity;
   status: AlertStatus;
-  subject: { type: 'agent'; id: string; name: string };
+  /** The agent, or for key hygiene rules a management key (admin SDK). */
+  subject: { type: 'agent' | 'management_key'; id: string; name: string };
   title: string;
   detail: string;
   /** What set it off: counts, addresses, secret names, record ids. Never a value. */

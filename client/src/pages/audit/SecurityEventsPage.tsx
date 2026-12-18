@@ -61,6 +61,7 @@ export function SecurityEventsPage() {
           <Select value={f.actorType} onChange={set('actorType')} aria-label="Actor type">
             <option value="">All actors</option>
             <option value="USER">Users</option>
+            <option value="MANAGEMENT_KEY">Management keys</option>
             <option value="AGENT">Agents</option>
             <option value="SYSTEM">System</option>
           </Select>

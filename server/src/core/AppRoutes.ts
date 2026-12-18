@@ -34,6 +34,7 @@ export enum APP_ROUTES {
   SSO = '/sso',
   DEVICE_SIGN_IN = '/deviceSignIn',
   DEVELOPER_SESSION = '/developerSession',
+  MANAGEMENT_KEY = '/managementKey',
   DEMO = '/demo',
 }
 

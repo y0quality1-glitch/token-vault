@@ -106,6 +106,7 @@ const NAV: NavGroup[] = [
       { label: 'Organization', to: '/settings/organization' },
       { label: 'Members & Roles', to: '/settings/members' },
       { label: 'API Clients', to: '/settings/api-clients' },
+      { label: 'Management keys', to: '/settings/management-keys', permission: PERMISSIONS.ORG_MANAGE },
       { label: 'User Identity', to: '/settings/user-identity' },
       { label: 'Workload identity', to: '/settings/workload-identity' },
       { label: 'Slack approvals', to: '/settings/slack' },
