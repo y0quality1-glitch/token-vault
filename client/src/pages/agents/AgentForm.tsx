@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Agent, AgentType, Environment } from '@token-vault/shared';
-import { Field, Input, Select, Textarea } from '@/components/ui/form';
+import { Checkbox, Field, Input, Select, Textarea } from '@/components/ui/form';
 import { splitList } from '@/lib/utils';
 
 export interface AgentFormValues {
@@ -11,12 +11,14 @@ export interface AgentFormValues {
   agentType: AgentType;
   callbackUrl: string;
   allowedCidrs: string;
+  /** Hardening H6b: people who may use the agent can sign in as it from their own tools. */
+  developerSignIn: boolean;
 }
 
-export const emptyAgentForm: AgentFormValues = { name: '', description: '', environment: 'development', ownerTeam: '', agentType: 'AI_AGENT', callbackUrl: '', allowedCidrs: '' };
+export const emptyAgentForm: AgentFormValues = { name: '', description: '', environment: 'development', ownerTeam: '', agentType: 'AI_AGENT', callbackUrl: '', allowedCidrs: '', developerSignIn: false };
 
 export function agentToForm(a: Agent): AgentFormValues {
-  return { name: a.name, description: a.description, environment: a.environment, ownerTeam: a.ownerTeam, agentType: a.agentType, callbackUrl: a.callbackUrl, allowedCidrs: a.allowedCidrs.join(', ') };
+  return { name: a.name, description: a.description, environment: a.environment, ownerTeam: a.ownerTeam, agentType: a.agentType, callbackUrl: a.callbackUrl, allowedCidrs: a.allowedCidrs.join(', '), developerSignIn: a.developerSignIn };
 }
 
 export function formToBody(f: AgentFormValues) {
@@ -74,6 +76,17 @@ export function AgentFields({ value, onChange, errors, lockType }: { value: Agen
           <Input value={v.allowedCidrs} onChange={set('allowedCidrs')} placeholder="10.20.0.0/16" className="font-mono text-xs" />
         </Field>
       </div>
+      <Checkbox
+        checked={v.developerSignIn}
+        onChange={(checked) => {
+          const next = { ...v, developerSignIn: checked };
+          setV(next);
+          onChange(next);
+        }}
+        label="Allow developer sign-in"
+        description="The agent's owner (and administrators who manage every agent) can sign in as this agent from their own tools (token-vault login, the MCP server in an editor) instead of using its API key. Requests then act for that person, and the audit shows both."
+        testId="agent-developer-sign-in"
+      />
     </div>
   );
 }

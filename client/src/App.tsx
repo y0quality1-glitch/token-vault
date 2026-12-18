@@ -33,6 +33,7 @@ import { MembersPage } from '@/pages/settings/MembersPage';
 import { UserIdentityPage } from '@/pages/settings/UserIdentityPage';
 import { WorkloadIdentityPage } from '@/pages/settings/WorkloadIdentityPage';
 import { SecurityPage } from '@/pages/settings/SecurityPage';
+import { DevicePage } from '@/pages/DevicePage';
 import { SsoSettingsPage } from '@/pages/settings/SsoSettingsPage';
 import { SsoDonePage } from '@/pages/SsoDonePage';
 import { AdminApprovalsPage } from '@/pages/settings/AdminApprovalsPage';
@@ -160,6 +161,7 @@ export function App() {
 
         <Route path="agents" element={<AgentRegistryPage />} />
         <Route path="agents/:id" element={<AgentDetailPage />} />
+        <Route path="device" element={<DevicePage />} />
 
         <Route path="access/grants" element={<GrantsPage />} />
         <Route path="access/grants/new" element={<CreateGrantPage />} />

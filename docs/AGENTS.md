@@ -26,7 +26,15 @@ Print configuration with this checkout's absolute paths:
 npm run mcp:config
 ```
 
-**Recommended for Claude Code:** add the printed block to a project's `.mcp.json`. Its `env` section references `${TOKEN_VAULT_API_KEY}`, so the key stays in your shell rather than in a file. Then export the key in the shell you start Claude Code from:
+**Recommended on your own machine: no key at all.** Use the first printed block, which sets only `TOKEN_VAULT_URL`, and sign in once as yourself (see *Developer sign-in* below):
+
+```bash
+npm run tv -- login
+```
+
+The MCP server then acts as the agent you picked, on your behalf, until the session ends.
+
+**With an agent key:** add the key block to a project's `.mcp.json`. Its `env` section references `${TOKEN_VAULT_API_KEY}`, so the key stays in your shell rather than in a file. Then export the key in the shell you start Claude Code from:
 
 ```bash
 export TOKEN_VAULT_API_KEY='tvak_…'
@@ -64,7 +72,7 @@ Each GitHub tool takes `repository` (`owner/name`) and an optional `integration`
 
 | Variable | Purpose |
 | --- | --- |
-| `TOKEN_VAULT_API_KEY` | The agent's credential, or a sub-agent's delegation token (`tvdt_…`) (required) |
+| `TOKEN_VAULT_API_KEY` | The agent's credential, or a sub-agent's delegation token (`tvdt_…`). Not set: the developer session from `token-vault login` is used |
 | `TOKEN_VAULT_URL` | Control plane URL (default `http://localhost:4000`) |
 | `TOKEN_VAULT_ORG` | Optional org slug, used only to attribute failed authentication in the audit log |
 | `TOKEN_VAULT_TOOLS_REFRESH_S` | How often to re-read the catalog for new or changed application tools (default 60; `0` = only at start-up) |
@@ -75,6 +83,41 @@ Each GitHub tool takes `repository` (`owner/name`) and an optional `integration`
 The server speaks MCP over stdio and writes diagnostics to stderr only. It never prints the key.
 
 **Try it in the demo:** register an agent, grant it *Create issue* on `demo-org/demo-repo`, connect Claude Code, and ask it to file an issue. Then revoke the grant in the console and ask again: the next tool call is denied with `GRANT_REVOKED`. Both requests appear in Access Logs. GitHub is simulated unless the webhook runs GitHub live (`PROVIDER_MODES=github=live`).
+
+## Developer sign-in (your own machine)
+
+On a laptop, an agent key in a `.env` file or a shell profile can be read by anything running as you, and it outlives your access. Instead, sign in as yourself (hardening H6b):
+
+1. The agent's owner allows it once: **Agents → agent → Edit → Allow developer sign-in**.
+2. Sign in from a terminal:
+
+   ```bash
+   npm run tv -- login            # or: npx token-vault login [--url https://tv.example.com]
+   ```
+
+   It prints a code such as `WDJB-MJHT` and opens the console at `/device`. Sign in there as usual (single sign-on, second factor). Check that the code, the tool's name and the address are yours, pick the agent, and approve. Approving asks for your second factor again.
+3. `token-vault whoami` shows the person, agent and session end. `token-vault logout` ends the session.
+
+**What the session can do:**
+
+- It acts as the agent **on your behalf**. Every request uses the agent's grants and policies, with you as the acting user (`acting_for` in the decision, *Acting user* in the access log). A grant set to refuse acting for users refuses it, and a grant limited to user groups sees your role as your group.
+- **Who may sign in:** the agent's owner, or a role that manages every agent (Owner, Vault Admin).
+- **Every request** checks that you are still an active member who may use the agent, and that the agent is active and still allows developer sign-in. If not, the session ends.
+- It cannot read raw secrets or delegate to sub-agents. Those stay with the agent's own key or workload identity.
+- You cannot approve an operation that your own session asked for. Someone else must.
+
+**Session lifetime:** the access token lasts an hour. The SDK and MCP server refresh it themselves. The session ends after **Settings → Security → Developer sessions last** (12 hours by default, 1 to 168), and you then sign in again. Sessions are listed on the agent page, where the person, the agent's owner, or an administrator can end one.
+
+**Where the tokens live:** the operating system's credential store, using its own tools (no native modules):
+
+| System | Store |
+| --- | --- |
+| Windows | DPAPI for your account, in `%APPDATA%\token-vault` |
+| macOS | The login Keychain |
+| Linux | The Secret Service (GNOME Keyring, KWallet), through `secret-tool` |
+| Fallback | A file only you can read (0600) in `~/.config/token-vault`. Used when the store is unavailable (e.g. over SSH), and the CLI says so |
+
+**In code:** `new TokenVault({ developerSession: true })` uses the stored session (`TOKEN_VAULT_URL` picks the control plane). The SDK also exports `startDeviceSignIn` and `completeDeviceSignIn` for tools that run the sign-in themselves.
 
 ## Just-in-time access requests
 

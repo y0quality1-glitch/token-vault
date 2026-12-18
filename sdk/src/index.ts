@@ -3,3 +3,5 @@ export { AccessDeniedError, ApprovalRequiredError, AuthenticationError, Executio
 export type { WorkloadLoginResult, AgentAccessRequestBody, AgentApprovalBody, AgentCapabilitiesBody, AgentDelegationBody, AgentKeyOperationResult, AgentSecretInfo, AgentSecretLease, AgentSecretRetrieval, DecisionTokenClaims, ExecuteResponseBody, HandedOffCredential } from '@token-vault/shared';
 export { DecisionTokenError, verifyDecisionToken, type VerifyDecisionOptions } from './decision';
 export { injectSecrets, parseMapping, type InjectMapping, type InjectOptions } from './inject';
+export { DeveloperSessionStore, completeDeviceSignIn, refreshDeveloperSession, signOutDeveloperSession, startDeviceSignIn, type DeviceSignInOptions, type StoredDeveloperSession } from './developer';
+export { configDir, defaultCredentialStore, dpapiStore, fileStore, keychainStore, secretServiceStore, type CredentialStore, type Runner } from './credential-store';

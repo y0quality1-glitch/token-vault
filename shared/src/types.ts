@@ -27,6 +27,8 @@ export interface Organization {
   dualControl?: DualControlKind[];
   /** Hardening H1c: members sign in through the organization's single sign-on (Owners keep their password as a break-glass path). */
   ssoOnly?: boolean;
+  /** Hardening H6b: developer sessions (CLI, MCP on a person's machine) end this many hours after sign-in. */
+  developerSessionHours?: number;
 }
 
 /**
@@ -252,6 +254,8 @@ export interface Agent {
   /** Hardening H6a: last use of the current key, and the address it came from (recorded at most once a minute per address). */
   credentialLastUsedAt: ISODate | null;
   credentialLastUsedIp: string | null;
+  /** Hardening H6b: people who may use this agent can sign in as it from their own tools (developer sessions). */
+  developerSignIn: boolean;
   /** The current key under the organization's key rules (Settings → Alerts): age, last use, whether it is refused. */
   keyHygiene?: KeyHygieneState;
   status: AgentStatus;

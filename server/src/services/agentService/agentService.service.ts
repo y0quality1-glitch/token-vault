@@ -93,13 +93,13 @@ export default class AgentService extends BaseServices<AgentEntity, Agent> {
 
   /** Registers an agent (no `id`, returns `{ agent, credential }`) or updates one (returns the agent). */
   async save(ctx: OrgContext, body: AgentDto): Promise<{ result: unknown; created: boolean }> {
-    const fields = { name: body.name, description: body.description, environment: body.environment, ownerTeam: body.ownerTeam, callbackUrl: body.callbackUrl, allowedCidrs: [...body.allowedCidrs] };
+    const fields = { name: body.name, description: body.description, environment: body.environment, ownerTeam: body.ownerTeam, callbackUrl: body.callbackUrl, allowedCidrs: [...body.allowedCidrs], ...(body.developerSignIn !== undefined ? { developerSignIn: body.developerSignIn } : {}) };
     if (!body.id) {
       const { patch, credential } = issueCredential();
       const agent = await transaction(async (tx) => {
         if ((await agentRepo.listAgents(ctx.org.id, tx)).some((a) => a.name.toLowerCase() === fields.name.toLowerCase())) throw conflict('An agent with that name already exists');
         const now = new Date().toISOString();
-        const created = await agentRepo.insertAgent({ id: newId('agt'), organizationId: ctx.org.id, ...fields, agentType: body.agentType!, ownerUserId: ctx.user.id, ...patch, status: 'ACTIVE', lastAccessAt: null, createdAt: now }, tx);
+        const created = await agentRepo.insertAgent({ id: newId('agt'), organizationId: ctx.org.id, developerSignIn: false, ...fields, agentType: body.agentType!, ownerUserId: ctx.user.id, ...patch, status: 'ACTIVE', lastAccessAt: null, createdAt: now }, tx);
         await recordEvent({ orgId: ctx.org.id, actor: userActor(ctx), eventType: 'agent.registered', target: { type: 'agent', id: created.id, name: created.name }, metadata: { agentType: created.agentType, environment: created.environment, keyId: credential.keyId } }, tx);
         return created;
       });
@@ -108,7 +108,9 @@ export default class AgentService extends BaseServices<AgentEntity, Agent> {
     const a = await this.manageable(ctx, body.id);
     const updated = await transaction(async (tx) => {
       const u = await agentRepo.updateAgent(a.id, fields, tx);
-      await recordEvent({ orgId: ctx.org.id, actor: userActor(ctx), eventType: 'agent.updated', target: { type: 'agent', id: a.id, name: u.name }, metadata: fields }, tx);
+      // Letting people sign in as the agent from their own tools widens who can use it.
+      const opened = !a.developerSignIn && u.developerSignIn;
+      await recordEvent({ orgId: ctx.org.id, actor: userActor(ctx), eventType: 'agent.updated', target: { type: 'agent', id: a.id, name: u.name }, severity: opened ? 'warning' : 'info', metadata: fields }, tx);
       return u;
     });
     return { result: await agentView(updated), created: false };

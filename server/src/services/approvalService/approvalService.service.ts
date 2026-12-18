@@ -3,7 +3,7 @@ import { BaseServices } from '../baseService';
 import type { Pagination } from '../../core/Y0Params';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { canonicalJson, type ActingUser, type AgentApprovalBody, type DelegationRef, type OperationApproval, type OperationApprovalStatus } from '@token-vault/shared';
+import { CONSOLE_ISSUER_ID, canonicalJson, type ActingUser, type AgentApprovalBody, type DelegationRef, type OperationApproval, type OperationApprovalStatus } from '@token-vault/shared';
 import { transaction } from '../../databases/client';
 import { conflict, forbidden, notFound } from '../../lib/errors';
 import { newId } from '../../lib/ids';
@@ -275,6 +275,8 @@ async function decide(ctx: DeciderContext, id: string, raw: unknown, outcome: 'A
     if (outcome === 'APPROVED') {
       if (!agent) throw notFound('Agent');
       if (agent.ownerUserId === ctx.user.id) throw forbidden('Separation of duties: you own this agent, so another administrator must approve its request.');
+      // H6b: a request sent from your own developer session is yours, whoever owns the agent.
+      if (r.onBehalfOf?.issuerId === CONSOLE_ISSUER_ID && r.onBehalfOf.sub === ctx.user.id) throw forbidden('Separation of duties: this request came from your own developer session, so someone else must approve it.');
       if (agent.status !== 'ACTIVE') throw conflict('The agent is disabled; enable it or reject the request');
     }
     const now = Date.now();

@@ -43,6 +43,10 @@ export class OrganizationEntity extends BaseEntity {
   @Column({ name: 'session_idle_minutes', type: 'integer', default: 30 })
   sessionIdleMinutes!: number;
 
+  /** Hardening H6b: developer sessions end this many hours after sign-in. */
+  @Column({ name: 'developer_session_hours', type: 'integer', default: 12 })
+  developerSessionHours!: number;
+
   /** Hardening H3: admin actions that need a second person's approval. */
   @Column({ name: 'dual_control', type: 'jsonb', default: () => "'[]'::jsonb" })
   dualControl!: DualControlKind[];

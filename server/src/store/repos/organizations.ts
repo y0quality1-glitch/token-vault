@@ -15,7 +15,7 @@ export async function findOrganizationBySlug(slug: string, ex: Executor = db): P
   return oneBy(ex, OrganizationEntity, { slug });
 }
 
-export async function updateOrganization(id: string, patch: Partial<Pick<Organization, 'name' | 'environment' | 'updatedAt' | 'emergencyStoppedAt' | 'emergencyStoppedBy' | 'emergencyStopReason' | 'mfaRequirement' | 'sessionIdleMinutes' | 'dualControl' | 'ssoOnly'>>, ex: Executor = db) {
+export async function updateOrganization(id: string, patch: Partial<Pick<Organization, 'name' | 'environment' | 'updatedAt' | 'emergencyStoppedAt' | 'emergencyStoppedBy' | 'emergencyStopReason' | 'mfaRequirement' | 'sessionIdleMinutes' | 'dualControl' | 'ssoOnly' | 'developerSessionHours'>>, ex: Executor = db) {
   return updateRow(ex, OrganizationEntity, { id }, patch);
 }
 

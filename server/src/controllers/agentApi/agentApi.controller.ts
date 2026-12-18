@@ -132,6 +132,7 @@ export class AgentDelegationController extends BaseController {
   protected _initialiseRoutes(): void {
     this.route('post', '/save', [], async (req, res) => {
       const c = await caller(req, res);
+      if (c.developer) throw new HttpError(403, 'DEVELOPER_SESSION_NOT_ALLOWED', 'A developer session cannot delegate to sub-agents; the agent delegates with its own key.');
       return agentReply(await createDelegation(c.agent, c.delegation, req.body), 'Delegation Added Successfully');
     });
     this.route('post', '/getall', [], async (req, res) => {

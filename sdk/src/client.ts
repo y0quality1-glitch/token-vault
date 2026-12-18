@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import type { WorkloadLoginResult } from '@token-vault/shared';
 import type { AgentAccessRequestBody, AgentApprovalBody, AgentCapabilitiesBody, AgentDelegationBody, AgentKeyOperationResult, AgentOperationsBody, AgentSecretInfo, AgentSecretLease, AgentSecretRetrieval, ExecuteRequestBody, ExecuteResponseBody } from '@token-vault/shared';
 import { AccessDeniedError, ApprovalRequiredError, AuthenticationError, ExecutionFailedError, ResponseWithheldError, TokenVaultError } from './errors';
+import { DeveloperSessionStore, refreshDeveloperSession, type StoredDeveloperSession } from './developer';
 
 export type GitHubOperation = 'github.repositories.read' | 'github.contents.read' | 'github.issues.list' | 'github.issues.create';
 
@@ -31,6 +32,13 @@ export interface TokenVaultOptions {
   workloadIdentityId?: string;
   /** When the workload is bound to several agents: which one to sign in as. */
   workloadAgentId?: string;
+  /**
+   * Hardening H6b: use the developer session a person signed in with (`token-vault login`), kept in
+   * the operating system's credential store: the client acts as the agent they picked, on their
+   * behalf, and refreshes the short-lived access token itself. `true` uses the default store; pass a
+   * DeveloperSessionStore to choose another. Used when there is no apiKey or workload token.
+   */
+  developerSession?: boolean | DeveloperSessionStore;
   /** Request timeout in milliseconds (default 30 000). */
   timeoutMs?: number;
   /** Optional organization slug, used only to attribute failed authentication in the audit log. */
@@ -166,7 +174,8 @@ const KEY_PATTERN = /^tv(ak|dt|ws)_[0-9a-f]{12}_[A-Za-z0-9_-]{20,64}$/;
 /** How the client authenticates: a key, or a workload token exchanged for short-lived sessions (shared by derived clients). */
 type AuthState =
   | { mode: 'key'; key: string }
-  | { mode: 'workload'; token: () => Promise<string>; identityId?: string; agentId?: string; session: (WorkloadLoginResult & { renewAt: number }) | null; pending: Promise<string> | null };
+  | { mode: 'workload'; token: () => Promise<string>; identityId?: string; agentId?: string; session: (WorkloadLoginResult & { renewAt: number }) | null; pending: Promise<string> | null }
+  | { mode: 'developer'; store: DeveloperSessionStore; session: StoredDeveloperSession | null; loaded: boolean; stale: string | null; pending: Promise<string> | null };
 
 const AUTH = Symbol('tokenVaultAuth');
 
@@ -264,6 +273,7 @@ export class TokenVault {
 
   constructor(options: TokenVaultOptions = {}) {
     const shared = (options as { [AUTH]?: AuthState })[AUTH];
+    this.baseUrl = withoutTrailingSlashes(options.baseUrl ?? process.env.TOKEN_VAULT_URL ?? 'http://localhost:4000');
     const apiKey = options.apiKey ?? process.env.TOKEN_VAULT_API_KEY ?? '';
     const tokenFile = options.workloadTokenFile ?? process.env.TOKEN_VAULT_WORKLOAD_TOKEN_FILE ?? '';
     if (shared) this.#auth = shared;
@@ -274,10 +284,12 @@ export class TokenVault {
       const source = options.workloadToken;
       const token = source ? async () => (typeof source === 'function' ? await source() : source) : async () => (await readFile(tokenFile, 'utf8')).trim();
       this.#auth = { mode: 'workload', token, identityId: options.workloadIdentityId, agentId: options.workloadAgentId, session: null, pending: null };
+    } else if (options.developerSession) {
+      const store = options.developerSession === true ? new DeveloperSessionStore(this.baseUrl) : options.developerSession;
+      this.#auth = { mode: 'developer', store, session: null, loaded: false, stale: null, pending: null };
     } else {
-      throw new AuthenticationError('A Token Vault agent API key (tvak_…) or delegation token (tvdt_…) is required: pass apiKey or set TOKEN_VAULT_API_KEY (or sign in as a workload: workloadToken, workloadTokenFile or TOKEN_VAULT_WORKLOAD_TOKEN_FILE)', { code: 'MISSING_API_KEY' });
+      throw new AuthenticationError('A Token Vault agent API key (tvak_…) or delegation token (tvdt_…) is required: pass apiKey or set TOKEN_VAULT_API_KEY (or sign in as a workload: workloadToken, workloadTokenFile or TOKEN_VAULT_WORKLOAD_TOKEN_FILE; or as a person: developerSession after `token-vault login`)', { code: 'MISSING_API_KEY' });
     }
-    this.baseUrl = withoutTrailingSlashes(options.baseUrl ?? process.env.TOKEN_VAULT_URL ?? 'http://localhost:4000');
     this.#timeoutMs = options.timeoutMs ?? 30_000;
     this.#organization = options.organization;
     this.#fetch = options.fetch ?? fetch;
@@ -305,9 +317,47 @@ export class TokenVault {
   async #credential(force = false): Promise<string> {
     const a = this.#auth;
     if (a.mode === 'key') return a.key;
+    if (a.mode === 'developer') {
+      // Refresh a minute before the access token ends.
+      if (!force && a.session && a.session.access_token !== a.stale && Date.parse(a.session.expires_at) - 60_000 > Date.now()) return a.session.access_token;
+      a.pending ??= this.#developerToken(a, force).finally(() => (a.pending = null));
+      return a.pending;
+    }
     if (!force && a.session && Date.now() < a.session.renewAt) return a.session.access_token;
     a.pending ??= this.#workloadSignIn(a).finally(() => (a.pending = null));
     return a.pending;
+  }
+
+  /** The developer session's access token: loaded from the store, refreshed when it is ending or was refused. */
+  async #developerToken(a: Extract<AuthState, { mode: 'developer' }>, force: boolean): Promise<string> {
+    if (!a.loaded || a.stale) {
+      // Another process (the CLI) may have signed in again or refreshed since.
+      a.session = await a.store.load();
+      a.loaded = true;
+    }
+    const s = a.session;
+    if (!s) throw new AuthenticationError(`Not signed in to Token Vault at ${this.baseUrl}: run token-vault login`, { code: 'NOT_SIGNED_IN' });
+    if (!force && s.access_token !== a.stale && Date.parse(s.expires_at) - 60_000 > Date.now()) return s.access_token;
+    try {
+      a.session = await refreshDeveloperSession(s, { fetch: this.#fetch, timeoutMs: this.#timeoutMs });
+    } catch (e) {
+      if (e instanceof AuthenticationError) {
+        a.session = null;
+        await a.store.clear().catch(() => undefined);
+      }
+      throw e;
+    }
+    a.stale = null;
+    await a.store.save(a.session);
+    return a.session.access_token;
+  }
+
+  /** Developer mode: who the client acts for and as (the stored session, refreshed if needed). */
+  async developerSessionInfo(): Promise<Omit<StoredDeveloperSession, 'access_token' | 'refresh_token'>> {
+    if (this.#auth.mode !== 'developer') throw new TokenVaultError('developerSessionInfo() is for developer sessions; this client uses another credential', { code: 'NOT_A_DEVELOPER_SESSION' });
+    await this.#credential();
+    const { access_token: _a, refresh_token: _r, ...info } = this.#auth.session!;
+    return info;
   }
 
   async #workloadSignIn(a: Extract<AuthState, { mode: 'workload' }>): Promise<string> {
@@ -365,6 +415,11 @@ export class TokenVault {
     return this.#auth.mode === 'key' && this.#auth.key.startsWith('tvdt_');
   }
 
+  /** True when this client uses a person's developer session (token-vault login). */
+  get isDeveloper(): boolean {
+    return this.#auth.mode === 'developer';
+  }
+
   /** True when this client signs in with a workload token instead of an API key. */
   get isWorkload(): boolean {
     return this.#auth.mode === 'workload';
@@ -386,6 +441,7 @@ export class TokenVault {
   /** Public key identifier of the configured credential (safe to log). */
   get keyId(): string {
     if (this.#auth.mode === 'workload') return this.#auth.session ? this.#auth.session.access_token.split('_')[1]! : 'workload';
+    if (this.#auth.mode === 'developer') return this.#auth.session ? this.#auth.session.access_token.split('_')[1]! : 'developer';
     return this.#auth.key.split('_')[1]!;
   }
 
@@ -728,6 +784,11 @@ export class TokenVault {
     // A workload session can end early (its identity changed): sign in again once.
     if (res.status === 401 && this.#auth.mode === 'workload' && !retried) {
       if (this.#auth.session?.access_token === credential) this.#auth.session = null;
+      return this.#request(method, path, body, extraHeaders, true);
+    }
+    // A developer access token can be refused early (refreshed elsewhere, or a check failed): refresh once.
+    if (res.status === 401 && this.#auth.mode === 'developer' && !retried) {
+      this.#auth.stale = credential;
       return this.#request(method, path, body, extraHeaders, true);
     }
     if (res.status !== 401) {

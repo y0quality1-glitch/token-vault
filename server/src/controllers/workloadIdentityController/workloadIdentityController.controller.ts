@@ -9,6 +9,7 @@ import { validationMiddleware } from '../../middlewares/validation.middleware';
 import WorkloadIdentityService from '../../services/workloadIdentityService/workloadIdentityService.service';
 import { BaseController, Reply } from '../baseController';
 import { adminGuards } from '../guards';
+import { developerAuthRoutes } from '../developerSignInController/developerSignInController.controller';
 
 /**
  * /api/v1/workloadIdentity: issuers of workload tokens the organization trusts (spec 4.9.15)
@@ -54,5 +55,7 @@ export class AgentAuthController extends BaseController {
 
   protected _initialiseRoutes(): void {
     this.route('post', '/workload', [], async (req: Request) => new Reply(await this.service.login({ body: req.body, sourceIp: normalizeIp(req.ip) }), 200, 'Signed In'));
+    // Hardening H6b: developer sign-in (device authorization grant) and developer sessions.
+    developerAuthRoutes((method, sub, middlewares, handler) => this.route(method, sub, middlewares, handler));
   }
 }
