@@ -21,7 +21,7 @@ export class AlertEntity extends BaseEntity {
   status!: AlertStatus;
 
   @Column({ name: 'subject_type', type: 'text' })
-  subjectType!: 'agent';
+  subjectType!: 'agent' | 'management_key';
 
   @Column({ name: 'subject_id', type: 'text' })
   subjectId!: string;

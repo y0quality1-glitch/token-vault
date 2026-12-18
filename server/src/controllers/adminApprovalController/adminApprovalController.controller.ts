@@ -1,10 +1,10 @@
 import { In } from 'typeorm';
-import { PERMISSIONS, roleHas, type AdminApproval } from '@token-vault/shared';
+import { PERMISSIONS, type AdminApproval } from '@token-vault/shared';
 import { APP_ROUTES } from '../../core/AppRoutes';
 import { db } from '../../databases/client';
-import { AdminApprovalEntity } from '../../entities';
+import { AdminApprovalEntity, ManagementKeyEntity } from '../../entities';
 import { HttpError, forbidden, notFound } from '../../lib/errors';
-import { orgCtx, requirePermission, requireRecentMfa } from '../../middlewares/auth.middleware';
+import { ctxHas, orgCtx, requirePermission, requireRecentMfa } from '../../middlewares/auth.middleware';
 import { APPROVED_TTL_MS } from '../../middlewares/dual-control.middleware';
 import { recordEvent, userActor } from '../../services/auditService/auditService.service';
 import { BaseController, bodyId } from '../baseController';
@@ -34,6 +34,9 @@ const view = (r: AdminApprovalEntity): AdminApproval => ({
  *   POST /approve        `{id, note?}` grant:approve + recent MFA, never the requester; usable for 1 hour
  *   POST /reject         `{id, note?}` grant:approve
  *   POST /cancel         `{id}` the requester
+ *
+ * A management key sees only its own held requests and never decides. When the organization has dual
+ * control on for the kind, the person who created the key may not approve its request alone either.
  */
 export class AdminApprovalController extends BaseController {
   constructor() {
@@ -43,7 +46,7 @@ export class AdminApprovalController extends BaseController {
   protected _initialiseRoutes(): void {
     this.route('post', '/getall', [], async (req) => {
       const ctx = orgCtx(req);
-      const approver = roleHas(ctx.role, PERMISSIONS.GRANT_APPROVE);
+      const approver = !ctx.managementKey && ctxHas(ctx, PERMISSIONS.GRANT_APPROVE);
       const rows = await db.find(AdminApprovalEntity, { where: { organizationId: ctx.org.id, ...(approver ? {} : { requestedBy: ctx.user.id }) }, order: { requestedAt: 'DESC' }, take: 200 });
       let items = rows.map(view);
       const status = (req.body ?? {}).status;
@@ -53,7 +56,7 @@ export class AdminApprovalController extends BaseController {
     this.route('get', '/getbyid/:id', [], async (req) => {
       const ctx = orgCtx(req);
       const r = await db.findOneBy(AdminApprovalEntity, { id: String(req.params.id), organizationId: ctx.org.id });
-      if (!r || (r.requestedBy !== ctx.user.id && !roleHas(ctx.role, PERMISSIONS.GRANT_APPROVE))) throw notFound('Approval');
+      if (!r || (r.requestedBy !== ctx.user.id && (ctx.managementKey || !ctxHas(ctx, PERMISSIONS.GRANT_APPROVE)))) throw notFound('Approval');
       return view(r);
     });
     const decide = (decision: 'APPROVED' | 'REJECTED') => async (req: Parameters<typeof orgCtx>[0]) => {
@@ -61,6 +64,10 @@ export class AdminApprovalController extends BaseController {
       const r = await db.findOneBy(AdminApprovalEntity, { id: bodyId(req), organizationId: ctx.org.id });
       if (!r) throw notFound('Approval');
       if (r.requestedBy === ctx.user.id) throw forbidden('You asked for this: another member must decide (dual control)');
+      if (decision === 'APPROVED' && ctx.org.dualControl?.includes(r.kind)) {
+        const key = r.requestedBy.startsWith('mk_') ? await db.findOneBy(ManagementKeyEntity, { id: r.requestedBy, organizationId: ctx.org.id }) : null;
+        if (key?.createdBy === ctx.user.id) throw forbidden('You created the management key that asked for this, and this action is under dual control: another member must approve it');
+      }
       if (r.status !== 'PENDING') throw new HttpError(409, 'APPROVAL_NOT_PENDING', `This request is ${r.status.toLowerCase()}`);
       if (Date.parse(r.expiresAt) <= Date.now()) throw new HttpError(409, 'APPROVAL_EXPIRED', 'This request expired; it must be asked again');
       const note = typeof req.body?.note === 'string' ? req.body.note.slice(0, 300) : '';

@@ -1,7 +1,7 @@
 import { ALERT_RULE_LABELS, alertSettingsWithDefaults, isKeyHygieneRule, keyHygienePolicy, keyHygieneState, type AlertRule, type AlertSettings, type AlertSeverity, type WorkingHours } from '@token-vault/shared';
 import { config } from '../../config';
 import { db, transaction, type Executor } from '../../databases/client';
-import { AgentEntity, AlertEntity, OrganizationEntity } from '../../entities';
+import { AgentEntity, AlertEntity, ManagementKeyEntity, OrganizationEntity } from '../../entities';
 import { newId } from '../../lib/ids';
 import { recordEvent, type Actor } from '../auditService/auditService.service';
 import { enqueueAlertNotifications } from '../notificationService/notificationService.service';
@@ -108,6 +108,8 @@ interface NewAlert {
   rule: AlertRule;
   severity: AlertSeverity;
   agent: { id: string; name: string };
+  /** What `agent` names: an agent (default), or a management key (key hygiene rules only). */
+  subjectType?: 'agent' | 'management_key';
   title: string;
   detail: string;
   evidence: Record<string, unknown>;
@@ -123,9 +125,9 @@ async function raise(run: Run, a: NewAlert): Promise<AlertEntity | null> {
   const createdAt = iso(run.now);
   const inserted: { id: string }[] = await tx.query(
     `INSERT INTO alerts (id, organization_id, rule, severity, status, subject_type, subject_id, subject_name, title, detail, evidence, window_start, window_end, dedupe_key, agent_paused, created_at)
-     VALUES ($1, $2, $3, $4, 'OPEN', 'agent', $5, $6, $7, $8, $9, $10, $11, $12, false, $13)
+     VALUES ($1, $2, $3, $4, 'OPEN', $14, $5, $6, $7, $8, $9, $10, $11, $12, false, $13)
      ON CONFLICT (organization_id, dedupe_key) DO NOTHING RETURNING id`,
-    [id, org.id, a.rule, a.severity, a.agent.id, a.agent.name, a.title, a.detail, JSON.stringify(a.evidence), iso(a.windowStart), iso(a.windowEnd), a.dedupeKey, createdAt],
+    [id, org.id, a.rule, a.severity, a.agent.id, a.agent.name, a.title, a.detail, JSON.stringify(a.evidence), iso(a.windowStart), iso(a.windowEnd), a.dedupeKey, createdAt, a.subjectType ?? 'agent'],
   );
   if (!inserted.length) return null;
 
@@ -313,6 +315,40 @@ async function keyHygiene(run: Run) {
         windowStart: Date.parse(since),
         windowEnd: run.now,
         dedupeKey: `key_unused:${agent.id}:${agent.credentialKeyId}:${since}`,
+      });
+    }
+  }
+  // Management keys (admin SDK) follow the same rules.
+  for (const key of await run.tx.findBy(ManagementKeyEntity, { organizationId: run.org.id, status: 'ACTIVE' })) {
+    const state = keyHygieneState({ issuedAt: key.issuedAt, lastUsedAt: key.lastUsedAt }, policy, run.now);
+    const who = { id: key.id, name: `${key.name} (management key)` };
+    if (state.old) {
+      await raise(run, {
+        rule: 'key_age',
+        severity: policy.enforceAge ? 'critical' : 'warning',
+        agent: who,
+        subjectType: 'management_key',
+        title: `Management key ${key.name} is ${state.ageDays} days old`,
+        detail: `The key tvmk_${key.keyId}_… was issued ${state.ageDays} days ago; the maximum is ${policy.maxAgeDays} days. ${policy.enforceAge ? 'It is refused until an Owner rotates it' : 'Rotate it (Settings → Management keys)'}.`,
+        evidence: { keyId: key.keyId, issuedAt: key.issuedAt, ageDays: state.ageDays, maxAgeDays: policy.maxAgeDays, enforced: policy.enforceAge },
+        windowStart: Date.parse(key.issuedAt),
+        windowEnd: run.now,
+        dedupeKey: `key_age:${key.id}:${key.keyId}`,
+      });
+    }
+    if (state.unused) {
+      const since = key.lastUsedAt ?? key.issuedAt;
+      await raise(run, {
+        rule: 'key_unused',
+        severity: 'warning',
+        agent: who,
+        subjectType: 'management_key',
+        title: `Management key ${key.name} has not been used for ${state.unusedDays} days`,
+        detail: `The key tvmk_${key.keyId}_… was ${key.lastUsedAt ? `last used ${state.unusedDays} days ago` : `issued ${state.unusedDays} days ago and never used`}. ${policy.enforceUnused ? 'It is refused until an Owner rotates it' : 'Revoke it if nothing uses it any more, or rotate it'}.`,
+        evidence: { keyId: key.keyId, lastUsedAt: key.lastUsedAt, lastUsedIp: key.lastUsedIp, unusedDays: state.unusedDays, thresholdDays: policy.unusedDays, enforced: policy.enforceUnused },
+        windowStart: Date.parse(since),
+        windowEnd: run.now,
+        dedupeKey: `key_unused:${key.id}:${key.keyId}:${since}`,
       });
     }
   }

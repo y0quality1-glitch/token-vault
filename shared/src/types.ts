@@ -632,7 +632,8 @@ export interface AccessRequest {
   mac?: string | null;
 }
 
-export type AuditActorType = 'USER' | 'AGENT' | 'SYSTEM';
+/** MANAGEMENT_KEY: an organization's platform acting through the admin API with a management key. */
+export type AuditActorType = 'USER' | 'AGENT' | 'SYSTEM' | 'MANAGEMENT_KEY';
 export type AuditOutcome = 'SUCCESS' | 'DENIED' | 'FAILURE';
 
 export interface AuditEvent {

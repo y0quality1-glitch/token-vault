@@ -1,6 +1,6 @@
 import { setScopeOrganization } from '../databases/scope';
 import type { NextFunction, Request, Response } from 'express';
-import { roleHas, type Organization, type Permission, type Role } from '@token-vault/shared';
+import { MANAGEMENT_KEY_PREFIX, type Organization, type Permission, type Role } from '@token-vault/shared';
 import { config } from '../config';
 import { forbidden, unauthorized } from '../lib/errors';
 import { orgRepo, sessionRepo } from '../store/repos';
@@ -8,6 +8,9 @@ import type { UserRecord } from '../store/types';
 import type { AdminContext } from '../types/express';
 import { managesCredentials, mfaRequiredFor, ssoRequiredFor } from '../services/authService/authService.service';
 import { verifyjwt } from '../utils/jwt/jwt';
+import { ctxHas } from '../lib/permissions';
+import { managementKeyMayCall } from '../services/managementKeyService/managementKeyAccess';
+import { authenticateManagementKey, managementKeyContext } from '../services/managementKeyService/managementKeyService.service';
 
 export function readCookie(req: Request, name: string): string | undefined {
   const header = req.headers.cookie;
@@ -52,6 +55,8 @@ export function sessionToken(req: Request): string | undefined {
  * `requireSessionForMfa` is the lenient form for the sign-in and enrollment routes themselves.
  */
 async function loadSession(req: Request, lenient: boolean) {
+  const bearer = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? '')?.[1];
+  if (bearer?.startsWith(MANAGEMENT_KEY_PREFIX) && !readCookie(req, config.sessionCookie)) return loadManagementKey(req, bearer);
   const token = sessionToken(req);
   const claims = token ? verifyjwt(token) : null;
   if (!token) throw unauthorized();
@@ -108,6 +113,23 @@ async function loadSession(req: Request, lenient: boolean) {
   req.ctx = { session, user, org, role };
 }
 
+/**
+ * Admin SDK: a management key (Bearer tvmk_…) acts like a member with the key's role, on the admin
+ * routes a key may call (managementKeyAccess.ts); anything else answers 403 MANAGEMENT_KEY_NOT_ALLOWED.
+ */
+async function loadManagementKey(req: Request, token: string) {
+  const key = await authenticateManagementKey(token);
+  const path = req.originalUrl.split('?')[0]!.replace(/^\/api\/v1/, '');
+  if (!managementKeyMayCall(path)) {
+    const e = forbidden('Management keys cannot call this route: it is for people in the console (members, sign-in, keys, settings, or deciding approvals).');
+    e.code = 'MANAGEMENT_KEY_NOT_ALLOWED';
+    throw e;
+  }
+  req.ctx = await managementKeyContext(key);
+}
+
+export { ctxHas };
+
 export async function requireSession(req: Request, _res: Response, next: NextFunction) {
   await loadSession(req, false);
   next();
@@ -130,6 +152,8 @@ export const STEP_UP_WINDOW_MS = 5 * 60_000;
  */
 export function requireRecentMfa(req: Request, _res: Response, next: NextFunction) {
   const ctx = req.ctx;
+  // A management key has no second factor: its sensitive actions wait for a person instead (dual control).
+  if (ctx?.managementKey) return next();
   // A session whose second factor was the identity provider's (H1c) steps up by signing in there again.
   if (ctx?.user.mfaEnabledAt || ctx?.session.ssoIdpMfa) {
     const at = ctx.session.mfaVerifiedAt ? Date.parse(ctx.session.mfaVerifiedAt) : 0;
@@ -172,8 +196,8 @@ export function requireOrg(req: Request, _res: Response, next: NextFunction) {
 export function requirePermission(...permissions: Permission[]) {
   return (req: Request, _res: Response, next: NextFunction) => {
     const role = req.ctx?.role;
-    if (!permissions.every((p) => roleHas(role, p))) {
-      throw forbidden(`Your role (${role ?? 'none'}) does not allow this action. Required: ${permissions.join(', ')}`);
+    if (!permissions.every((p) => ctxHas(req.ctx, p))) {
+      throw forbidden(req.ctx?.managementKey ? `This management key (role ${role}${req.ctx.managementKey.permissions ? `, limited to ${req.ctx.managementKey.permissions.join(', ')}` : ''}) does not allow this action. Required: ${permissions.join(', ')}` : `Your role (${role ?? 'none'}) does not allow this action. Required: ${permissions.join(', ')}`);
     }
     next();
   };

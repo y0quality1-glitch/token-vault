@@ -2,7 +2,7 @@ import { asSystem } from '../../databases/scope';
 import { In } from 'typeorm';
 import type { Member, Organization, OrganizationMembership, Role } from '@token-vault/shared';
 import { db, type Executor } from '../../databases/client';
-import { OrganizationEntity, OrganizationMemberEntity, UserEntity } from '../../entities';
+import { ManagementKeyEntity, OrganizationEntity, OrganizationMemberEntity, UserEntity } from '../../entities';
 import type { MemberRecord, UserRecord } from '../types';
 import { oneBy, updateBy, updateRow } from './orm';
 
@@ -38,7 +38,11 @@ export async function userNames(ids: string[], ex: Executor = db): Promise<Map<s
   const unique = [...new Set(ids.filter(Boolean))];
   if (unique.length === 0) return new Map();
   const rows = await ex.find(UserEntity, { where: { id: In(unique) }, select: { id: true, fullName: true } });
-  return new Map(rows.map((r) => [r.id, r.fullName]));
+  const names = new Map(rows.map((r) => [r.id, r.fullName]));
+  // Admin SDK: things a management key created name the key.
+  const keys = unique.filter((id) => id.startsWith('mk_'));
+  if (keys.length) for (const k of await ex.find(ManagementKeyEntity, { where: { id: In(keys) }, select: { id: true, name: true } })) names.set(k.id, `${k.name} (management key)`);
+  return names;
 }
 
 // ---------------------------------------------------------------- memberships

@@ -1,8 +1,9 @@
 import { In } from 'typeorm';
-import { PERMISSIONS, ROLE_PERMISSIONS, SECRET_NAME, SECRET_SCOPE_SLUG, validateSecretMetadata, validateSecretPayload, type Environment, type SecretImportOutcome, type SecretImportReport, type SecretImportResult } from '@token-vault/shared';
+import { PERMISSIONS, SECRET_NAME, SECRET_SCOPE_SLUG, validateSecretMetadata, validateSecretPayload, type Environment, type SecretImportOutcome, type SecretImportReport, type SecretImportResult } from '@token-vault/shared';
 import { db } from '../../databases/client';
 import { SecretEntity, SecretVersionEntity } from '../../entities';
 import { HttpError, badRequest, forbidden } from '../../lib/errors';
+import { ctxHas } from '../../lib/permissions';
 import { recordEvent, userActor } from '../auditService/auditService.service';
 import type { OrgContext } from '../baseService';
 import SecretService from '../secretService/secretService.service';
@@ -145,7 +146,7 @@ export default class SecretImportService {
 
   async import(ctx: OrgContext, req: ImportRequest): Promise<SecretImportReport> {
     const onConflict = req.onConflict ?? 'skip';
-    if (onConflict === 'new_version' && !ROLE_PERMISSIONS[ctx.role!]?.includes(PERMISSIONS.SECRET_UPDATE_VALUE)) throw forbidden(`Your role (${ctx.role}) cannot store new versions. Required: ${PERMISSIONS.SECRET_UPDATE_VALUE}`);
+    if (onConflict === 'new_version' && !ctxHas(ctx, PERMISSIONS.SECRET_UPDATE_VALUE)) throw forbidden(`Your role (${ctx.role}) cannot store new versions. Required: ${PERMISSIONS.SECRET_UPDATE_VALUE}`);
     await loadCustomTypes(ctx.org.id);
     const items = this.items(req);
     const results: SecretImportResult[] = [];

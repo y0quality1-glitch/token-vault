@@ -34,6 +34,7 @@ import { UserIdentityPage } from '@/pages/settings/UserIdentityPage';
 import { WorkloadIdentityPage } from '@/pages/settings/WorkloadIdentityPage';
 import { SecurityPage } from '@/pages/settings/SecurityPage';
 import { DevicePage } from '@/pages/DevicePage';
+import { ManagementKeysPage } from '@/pages/settings/ManagementKeysPage';
 import { SsoSettingsPage } from '@/pages/settings/SsoSettingsPage';
 import { SsoDonePage } from '@/pages/SsoDonePage';
 import { AdminApprovalsPage } from '@/pages/settings/AdminApprovalsPage';
@@ -233,6 +234,7 @@ export function App() {
         <Route path="settings/security" element={<SecurityPage />} />
         <Route path="settings/sso" element={<SsoSettingsPage />} />
         <Route path="settings/admin-approvals" element={<AdminApprovalsPage />} />
+        <Route path="settings/management-keys" element={<ManagementKeysPage />} />
         <Route path="settings/slack" element={<SlackApprovalsPage />} />
         <Route
           path="settings/notifications"

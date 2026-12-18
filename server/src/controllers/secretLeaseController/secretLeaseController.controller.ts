@@ -1,9 +1,9 @@
-import { PERMISSIONS, ROLE_PERMISSIONS } from '@token-vault/shared';
+import { PERMISSIONS } from '@token-vault/shared';
 import { APP_ROUTES } from '../../core/AppRoutes';
 import { db } from '../../databases/client';
 import { SecretEntity } from '../../entities';
 import { forbidden, notFound } from '../../lib/errors';
-import { orgCtx, requirePermission } from '../../middlewares/auth.middleware';
+import { ctxHas, orgCtx, requirePermission } from '../../middlewares/auth.middleware';
 import { userActor } from '../../services/auditService/auditService.service';
 import SecretLeaseService from '../../services/secretLeaseService/secretLeaseService.service';
 import { BaseController, Reply } from '../baseController';
@@ -45,7 +45,7 @@ export class SecretLeaseController extends BaseController {
       const b = (req.body ?? {}) as { id?: unknown; reason?: unknown };
       const lease = await this.service.get(ctx.org.id, String(b.id ?? ''));
       const own = lease.holderType === 'USER' && lease.holderId === ctx.user.id;
-      if (!own && !ROLE_PERMISSIONS[ctx.role!]?.includes(P.SECRET_MANAGE_ACCESS)) throw forbidden(`Ending someone else's lease needs ${P.SECRET_MANAGE_ACCESS}`);
+      if (!own && !ctxHas(ctx, P.SECRET_MANAGE_ACCESS)) throw forbidden(`Ending someone else's lease needs ${P.SECRET_MANAGE_ACCESS}`);
       return this.service.revoke(lease, userActor(ctx), typeof b.reason === 'string' ? b.reason.slice(0, 300) : 'Revoked by a member');
     });
   }

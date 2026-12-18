@@ -74,6 +74,7 @@ The most important boundary is the one between the control plane and the webhook
 | | Session theft (XSS, CSRF) | httpOnly + SameSite=Strict cookie, helmet headers, no CORS, React escaping | Session lasts 8 hours with no idle timeout; no re-authentication before reveals (G1) |
 | **Outside attacker, agent API** | Brute-forcing keys | 192-bit random secrets, scrypt verification | No global rate limit on failed agent authentication (G4) |
 | | Workload token forgery | Asymmetric signatures only, issuer, audience, expiry and lifetime checks, binding match, rate limit per address | JWKS from allow-listed hosts only; private addresses refused |
+| **Stolen management key** | Changes what its role allows | Role and permission list; only integrations, secrets, access, policies and audit; production reveals and grants and policy weakening wait for a person; key rules (age, unused); audit names the key | Everything else its role allows, until revoked |
 | **Stolen agent key** | Reads what the agent may | Grants (fields, versions, source IPs), secret policies, approvals, emergency stop, audit; alerts on bursts, new addresses, off-hours use and refusals, optionally pausing the agent (H4c); a maximum key age and an unused-key limit, alerting or enforced (H6a); each key's last use and address shown | A thief who stays under the thresholds, at the agent's usual address and hours, raises no alert; a key is usable until it ages out or is rotated |
 | **Malicious member (insider)** | Owner or Vault Admin reveals values | Role checks; every reveal audited with the reason | One person can reveal any value alone (G6) |
 | | Collusion: a Developer creates an agent and a Security Admin grants it secrets | Separate roles; grants audited | No second-person rule on grants to production secrets (G6) |
@@ -256,6 +257,24 @@ Tools on a person's machine (`token-vault login`, the MCP server in an editor) s
   - A stolen refresh token works from anywhere until the session ends or someone ends it. It is not rotated, so several processes can share a session.
   - Anything running as the person can use the stored session through the same OS store. That is the same exposure as the person's browser session, but it no longer outlives their access.
   - Requests are not bound to the device that signed in (no proof-of-possession).
+
+### Management keys (admin SDK)
+
+*Status: built.*
+
+An organization's own platform manages Token Vault through the admin API with a management key (`tvmk_`), created by an Owner. See [ADMIN_SDK.md](ADMIN_SDK.md).
+
+- **Stored like agent keys:** a scrypt hash, shown once, rotation with a grace period, last use recorded. The H6a key rules apply (age and unused alerts, optional refusal).
+- **Scoped:**
+  - The key has a role other than Owner, optionally narrowed to some of the role's permissions.
+  - It works only on integrations, secrets, agents and access, policies and audit.
+  - It never manages people, sign-in, single sign-on, settings, workload identities or other keys, and never decides approvals.
+- **A person for the dangerous part:** revealing or granting production secrets and weakening policies are always held until a person approves them. If dual control is also on for that kind, the key's creator can't approve alone.
+- **Accountable:** the audit names the key (actor type `MANAGEMENT_KEY`). Agents a key registers belong to the person who created the key.
+- **Limits:**
+  - A stolen key can do what its role allows on those routes, without a second factor, until it is revoked or the key rules refuse it. Use narrow roles and permission lists.
+  - Keys can't yet sign in with workload identity instead of a stored secret.
+  - Keys keep working when the person who created them leaves. An Owner should review the keys when people leave.
 
 ### Later, if customers need it
 

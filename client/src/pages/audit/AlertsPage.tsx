@@ -148,7 +148,9 @@ export function AlertsPage() {
               items={[
                 { label: 'Status', value: <Badge tone={STATUS_TONE[selected.status]}>{STATUS_LABEL[selected.status]}</Badge> },
                 { label: 'Severity', value: selected.severity },
-                { label: 'Agent', value: <Link className="text-brand-700 hover:underline" to={`/agents/${selected.subject.id}`}>{selected.subject.name}</Link> },
+                selected.subject.type === 'management_key'
+                  ? { label: 'Management key', value: <Link className="text-brand-700 hover:underline" to="/settings/management-keys">{selected.subject.name}</Link> }
+                  : { label: 'Agent', value: <Link className="text-brand-700 hover:underline" to={`/agents/${selected.subject.id}`}>{selected.subject.name}</Link> },
                 { label: 'Raised', value: formatDateTime(selected.createdAt) },
                 { label: 'Activity from', value: formatDateTime(selected.windowStart) },
                 { label: 'Activity to', value: formatDateTime(selected.windowEnd) },

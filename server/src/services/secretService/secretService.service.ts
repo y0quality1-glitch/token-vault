@@ -3,7 +3,6 @@ import { In } from 'typeorm';
 import {
   PERMISSIONS,
   RETRIEVABLE_SECRET_STATUSES,
-  ROLE_PERMISSIONS,
   SECRET_STATUSES,
   SECRET_CERTIFICATE_ISSUERS,
   SECRET_CERTIFICATE_TYPES,
@@ -34,6 +33,7 @@ import type { CancelCertificateDto, CertificateRequestDto, CompleteCertificateDt
 import type { RotateSecretDto } from '../../databases/repository/secret/secretLifecycle.dto';
 import { CertificateRequestEntity, RotationJobEntity, SecretAccessGrantEntity, SecretEntity, SecretLeaseEntity, SecretVersionEntity } from '../../entities';
 import { HttpError, badRequest, conflict, forbidden, notFound } from '../../lib/errors';
+import { ctxHas } from '../../lib/permissions';
 import { newId } from '../../lib/ids';
 import { webhookRepo } from '../../store/repos';
 import type { WebhookRecord } from '../../store/types';
@@ -55,7 +55,7 @@ import { WebhookUnavailableError, callWebhook } from '../webhookService/webhook.
 const DAY = 86_400_000;
 const now = () => new Date().toISOString();
 const addDays = (days: number) => new Date(Date.now() + days * DAY).toISOString();
-const has = (ctx: OrgContext, p: Permission) => ROLE_PERMISSIONS[ctx.role!]?.includes(p) ?? false;
+const has = (ctx: OrgContext, p: Permission) => ctxHas(ctx, p);
 const expired = (s: Pick<SecretEntity, 'expiresAt'>) => !!s.expiresAt && Date.parse(s.expiresAt) <= Date.now();
 
 /**

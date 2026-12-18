@@ -69,3 +69,20 @@ export function parseDelegationToken(token: string): { keyId: string } | null {
   const m = /^tvdt_([0-9a-f]{12})_[A-Za-z0-9_-]{20,64}$/.exec(token);
   return m ? { keyId: m[1]! } : null;
 }
+
+// ------------------------------------------------------------------ management keys (admin SDK)
+// Format: tvmk_<keyId>_<secret>, like agent keys: keyId public (lookup), scrypt hash of the whole key stored.
+export const MANAGEMENT_KEY_PATTERN = /^tvmk_([0-9a-f]{12})_[A-Za-z0-9_-]{20,64}$/;
+
+export function generateManagementKey() {
+  const keyId = randomBytes(6).toString('hex');
+  const key = `tvmk_${keyId}_${randomBytes(24).toString('base64url')}`;
+  return { keyId, key, hash: hashSecret(key) };
+}
+
+export function parseManagementKey(key: string): { keyId: string } | null {
+  const m = MANAGEMENT_KEY_PATTERN.exec(key);
+  return m ? { keyId: m[1]! } : null;
+}
+
+export const maskManagementKey = (keyId: string) => `tvmk_${keyId}_••••••••••••`;

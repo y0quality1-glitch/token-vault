@@ -32,6 +32,7 @@ import { SlackSettingsController } from './slackSettingsController/slackSettings
 import { UserIssuerController } from './userIssuerController/userIssuerController.controller';
 import { WorkloadIdentityController } from './workloadIdentityController/workloadIdentityController.controller';
 import { DeveloperSessionController, DeviceSignInController } from './developerSignInController/developerSignInController.controller';
+import { ManagementKeyController } from './managementKeyController/managementKeyController.controller';
 import { AdminApprovalController } from './adminApprovalController/adminApprovalController.controller';
 import { WebhookController } from './webhookController/webhookController.controller';
 
@@ -71,6 +72,7 @@ export const adminControllers = (): BaseController[] => [
   new SsoController(),
   new DeviceSignInController(),
   new DeveloperSessionController(),
+  new ManagementKeyController(),
   new DemoController(),
 ];
 
