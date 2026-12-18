@@ -18,7 +18,7 @@
     "setup": "node scripts/setup.mjs",
     "dev": "node scripts/setup.mjs && concurrently -k -n api,vault,web,cms-api,cms -c blue,magenta,green,yellow,cyan \"npm run dev -w server\" \"npm run dev -w webhook\" \"npm run dev -w client\" \"npm run dev -w cms/api\" \"npm run dev -w cms/client\"",
     "build": "npm run build -w client && npm run build -w cms/client",
-    "typecheck": "npm run typecheck -w shared -w sdk -w server -w webhook -w mcp -w client -w cms/api -w cms/client -w e2e && tsc -p examples/kubernetes/orders-api",
+    "typecheck": "npm run typecheck -w shared -w sdk -w server -w webhook -w mcp -w client -w cms/api -w cms/client -w e2e && tsc -p examples/kubernetes/orders-api && tsc -p scripts/docs",
     "test": "npm run test -w sdk -w server -w webhook -w mcp -w cms/api",
     "test:e2e": "npm test -w e2e",
     "db:up": "docker compose up -d --wait postgres",
@@ -33,7 +33,11 @@
     "vault:rotate-key": "node scripts/rotate-vault-key.mjs",
     "webhook:rotate-secret": "node scripts/rotate-webhook-secret.mjs",
     "tls:dev-certs": "node scripts/dev-tls.mjs",
-    "webhook:controls": "npm run controls -w webhook --"
+    "webhook:controls": "npm run controls -w webhook --",
+    "docs:import": "tsx scripts/docs/import.mts",
+    "docs:build": "tsx scripts/docs/build.mts",
+    "docs:dev": "tsx scripts/docs/build.mts --watch --serve",
+    "docs:check": "tsx scripts/docs/build.mts && cd docs-site && npx --yes mint@latest validate && npx --yes mint@latest broken-links"
   },
   "devDependencies": {
     "concurrently": "^9.1.2",

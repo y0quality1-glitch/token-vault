@@ -1,0 +1,37 @@
+{
+  "$comment": "Markdown files in this repository that `npm run docs:import` loads into the CMS as docs pages. After the import the CMS is the source of truth: edit pages there. Paths are relative to the repository root.",
+  "pages": [
+    { "file": "README.md", "key": "overview", "section": "get-started", "order": 10, "title": "Overview and quick start", "icon": "house" },
+    { "file": "docs/USER_JOURNEY.md", "key": "user-journey", "section": "get-started", "order": 20, "icon": "route" },
+    { "file": "docs/SCREEN_MAP.md", "key": "screen-map", "section": "get-started", "order": 30, "icon": "map" },
+
+    { "file": "docs/user-guide/getting-started.md", "key": "getting-started", "section": "user-guide", "order": 10, "icon": "right-to-bracket" },
+    { "file": "docs/user-guide/integrations.md", "key": "connecting-integrations", "section": "user-guide", "order": 20, "icon": "plug" },
+    { "file": "docs/user-guide/secrets.md", "key": "managing-secrets", "section": "user-guide", "order": 30, "icon": "key" },
+    { "file": "docs/user-guide/agents-and-access.md", "key": "agents-and-access", "section": "user-guide", "order": 40, "icon": "robot" },
+    { "file": "docs/user-guide/approvals.md", "key": "approvals", "section": "user-guide", "order": 50, "icon": "circle-check" },
+    { "file": "docs/user-guide/developer-sign-in.md", "key": "developer-sign-in", "section": "user-guide", "order": 60, "icon": "laptop-code" },
+    { "file": "docs/user-guide/management-keys.md", "key": "management-keys", "section": "user-guide", "order": 70, "icon": "screwdriver-wrench" },
+    { "file": "docs/user-guide/audit-and-alerts.md", "key": "audit-and-alerts", "section": "user-guide", "order": 80, "icon": "bell" },
+    { "file": "docs/user-guide/organization.md", "key": "organization-settings", "section": "user-guide", "order": 90, "icon": "building" },
+    { "file": "docs/user-guide/troubleshooting.md", "key": "troubleshooting", "section": "user-guide", "order": 100, "icon": "life-ring" },
+
+    { "file": "docs/AGENTS.md", "key": "agents", "section": "guides", "order": 10, "icon": "robot" },
+    { "file": "docs/CI_CD.md", "key": "ci-cd", "section": "guides", "order": 20, "icon": "code-branch" },
+    { "file": "docs/SECRET_DELIVERY.md", "key": "secret-delivery", "section": "guides", "order": 30, "icon": "truck-fast" },
+    { "file": "docs/SECRET_MANAGEMENT.md", "key": "secret-management", "section": "guides", "order": 40, "icon": "vault" },
+    { "file": "docs/OAUTH.md", "key": "oauth-connections", "section": "guides", "order": 50, "icon": "link" },
+    { "file": "docs/GITHUB_APP.md", "key": "github-app", "section": "guides", "order": 60, "icon": "github" },
+
+    { "file": "docs/ADMIN_SDK.md", "key": "admin-sdk", "section": "sdks", "order": 10, "icon": "cubes" },
+
+    { "file": "docs/SECURITY.md", "key": "security", "section": "security", "order": 10, "icon": "shield-halved" },
+
+    { "file": "docs/DEPLOYMENT.md", "key": "deployment", "section": "operations", "order": 10, "icon": "server" },
+    { "file": "docs/CMS.md", "key": "provider-cms", "section": "operations", "order": 20, "icon": "pen-to-square" },
+    { "file": "docs/PROVIDER_DEFINITIONS.md", "key": "provider-definitions", "section": "operations", "order": 30, "icon": "file-code" },
+
+    { "file": "docs/API.md", "key": "api-guide", "section": "reference", "order": 10, "title": "API guide", "icon": "code" },
+    { "file": "docs/ROADMAP.md", "key": "roadmap", "section": "reference", "order": 20, "icon": "flag" }
+  ]
+}

@@ -15,8 +15,9 @@ import { BaseController } from '../baseController';
  *   POST /availability     one-click available / coming soon        admin
  *   POST /archive          remove from the catalog                  admin
  *
- * Mounted twice: at /application for provider definitions and at /secretType for secret
- * types (same workflow; each route sees only its own kind; availability is for applications).
+ * Mounted once per kind: /application (provider definitions), /secretType (secret types) and
+ * /docsPage (documentation site pages). Same workflow; each route sees only its own kind;
+ * availability is for applications.
  */
 export class ApplicationController extends BaseController {
   declare service: ApplicationService;

@@ -55,7 +55,7 @@ export default class CatalogService {
 
   async definition(key: string, kind: CatalogKind = 'provider'): Promise<SignedDefinition> {
     const [def] = await this.publishedEnvelopes(key, kind);
-    if (!def) throw notFound(`Published ${kind === 'provider' ? 'definition' : 'secret type'} "${key}"`);
+    if (!def) throw notFound(`Published ${kind === 'provider' ? 'definition' : kind === 'secret_type' ? 'secret type' : 'docs page'} "${key}"`);
     return def;
   }
 

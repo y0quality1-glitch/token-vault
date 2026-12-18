@@ -50,6 +50,8 @@ Open **http://localhost:5173** and sign in with a mock demo account. The passwor
 
 The **provider CMS** (http://localhost:5174) is where the platform team defines applications as data: `editor@cms.test` drafts, `publisher@cms.test` reviews and publishes (a different person must approve), `admin@cms.test` can do both and archive. Same password. See [docs/CMS.md](docs/CMS.md).
 
+The **documentation site** is built with Mintlify from content in the CMS (docs pages, the integration catalog and secret types). Load this repository's docs into the CMS once with `npm run docs:import -- --publish`, then run `npm run docs:dev` and open http://localhost:3000. See [Docs pages](docs/CMS.md#docs-pages).
+
 Other scripts:
 
 ```bash

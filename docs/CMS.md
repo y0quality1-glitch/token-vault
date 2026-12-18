@@ -106,6 +106,7 @@ Admin API (`/api/v1`):
 | POST | `/application/availability` | admin | `{key, availability, note?}` one-click availability |
 | POST | `/application/archive` | admin | `{key, reason}` |
 | POST | `/secretType/getall` · GET `/secretType/getbyid/:key` · POST `/secretType/save` · `/secretType/newversion` · `/secretType/archive` | as for applications | the same routes for [secret types](#secret-types) (no availability); each route sees only its own kind |
+| POST | `/docsPage/getall` · GET `/docsPage/getbyid/:key` · POST `/docsPage/save` · `/docsPage/newversion` · `/docsPage/archive` | as for applications | the same routes for [docs pages](#docs-pages) (no availability) |
 | POST | `/version/getdatabyid` | any | `{key, version}` → definition, validation issues, diff, allowed actions |
 | POST | `/version/save` | editor, admin | `{key, version, definition}` (drafts only) |
 | POST | `/version/submit` · `/version/withdraw` | editor, admin | `{key, version}` |
@@ -126,6 +127,8 @@ Public catalog (`/catalog/v1`, no authentication: definitions are not secret, th
 | GET | `/definitions/:key` | one `SignedDefinition` |
 | GET | `/secret-types` | `{key_id, generated_at, secret_types: SignedDefinition[]}`, with an `ETag`; signed under the secret-type context |
 | GET | `/secret-types/:key` | one signed secret type |
+| GET | `/docs` | every published docs page, signed under `token-vault/docs-page/v1` (ETag) |
+| GET | `/docs/:key` | one signed docs page |
 
 `SignedDefinition` = `{definition, digest, signature, key_id, published_at, published_by, approved_by}`.
 
@@ -143,6 +146,16 @@ Secret types are the classification model of Secret Management ([plan](SECRET_MA
 - **Signed apart from providers.** Secret types are signed with the same key under the context `token-vault/secret-type/v1` (providers: `token-vault/provider-definition/v1`), so a signature over one kind never verifies as the other. Key rotation re-signs both kinds.
 - **Consumers.** The control plane and every customer webhook pull `/catalog/v1/secret-types` independently and verify every type against the pinned key, exactly as for definitions (all or nothing, no version rollbacks, persisted and re-verified across restarts, in row 2 of `provider_catalog_state`). The webhook validates every secret value against a type it verified itself. Without a CMS (`CMS_CATALOG_URL` unset), both use the predefined types.
 - **Console.** **Secret types** in the CMS console lists the types by category, with a JSON editor, a preview of fields and metadata, and the same review workflow.
+
+## Docs pages
+
+The documentation site's content is a third kind of catalog entry, `docs_page`, so pages are written, reviewed and published like definitions. The schema is `docsPageDefinitionSchema` in `shared/src/docs/schema.ts`.
+
+- **A page** is `{key, title, description, section, order, icon?, body}`. The body is GitHub-flavored Markdown with no top-level heading (the title is the page heading) and no script tags. `section` places it in the site's navigation (Get started, User guide, Guides, SDKs and tools, Security, Operations, Reference) and `order` sorts it within the section. Pages share the key space with applications and secret types; the page lives at `/<key>` on the site, and a few keys the site uses itself (`integrations`, `secret-types`, `api-reference`, ...) are refused.
+- **Same workflow.** Editors draft, another publisher approves (or an administrator publishes directly), every version is signed under the context `token-vault/docs-page/v1` and audited (`docs_page.created`, `version.published` with `kind: docs_page`, ...). Pages send nothing anywhere: no host acknowledgement, no request preview. The diff lists the areas that changed (title, description, section, order, icon, body).
+- **Console.** **Docs pages** lists the pages by section. A version opens in the page editor: fields for title, description, section, order and icon, the Markdown body with a preview, and an outline beside it. The JSON view edits the same document.
+- **Import.** `npm run docs:import` loads the repository's Markdown files into the CMS as pages (the mapping is `scripts/docs/pages.json`), through the admin API as a CMS user: new pages start as drafts, changed ones get a new draft, unchanged ones are left alone. `-- --submit` submits them for review; `-- --publish` publishes them directly (administrators). Links between imported files become site links; links to source files become plain text. After the first import, the CMS is the source of truth.
+- **The site.** `npm run docs:build` writes the Mintlify site to `docs-site/` (git-ignored) from `/catalog/v1/docs`, `/definitions` and `/secret-types`, verifying every entry against the pinned CMS key (`CMS_PUBLIC_KEY`, from the environment or `server/.env`): a bad signature stops the build; an entry this version cannot read is skipped with a warning. Besides the pages, it writes a page per integration and per secret type, catalog overviews, `docs.json`, and `openapi.json` for the API reference (built offline from the control plane's registered routes). Markdown is escaped for MDX outside code, so a page cannot run code on the site. `npm run docs:dev` builds, then keeps the site in sync with the CMS (every 5 seconds) and runs `mint dev` on http://localhost:3000. `npm run docs:check` builds, then runs `mint validate` and `mint broken-links`. Nothing is published to Mintlify's hosting.
 
 ## The Integration Catalog is data
 

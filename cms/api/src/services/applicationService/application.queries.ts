@@ -1,5 +1,5 @@
 import { In, LessThan, type EntityManager } from 'typeorm';
-import { SECRET_CATEGORY_LABELS, type CatalogKind, type CmsApplicationSummary, type CmsUser, type CmsVersionDetail, type CmsVersionSummary, type SecretCategory } from '@token-vault/shared';
+import { DOCS_SECTION_LABELS, SECRET_CATEGORY_LABELS, type CatalogKind, type DocsSection, type CmsApplicationSummary, type CmsUser, type CmsVersionDetail, type CmsVersionSummary, type SecretCategory } from '@token-vault/shared';
 import { SETTINGS, SIGNING } from '../../config';
 import { notFound } from '../../core/ApiError';
 import { ApplicationEntity } from '../../entities/applicationEntity';
@@ -12,7 +12,10 @@ import { checkKind, diffKind } from '../definitionService/definitionService.serv
 export const now = () => new Date().toISOString();
 export const OPEN: VersionEntity['status'][] = ['DRAFT', 'IN_REVIEW'];
 
-export const KIND_LABEL: Record<CatalogKind, string> = { provider: 'Application', secret_type: 'Secret type' };
+export const KIND_LABEL: Record<CatalogKind, string> = { provider: 'Application', secret_type: 'Secret type', docs_page: 'Docs page' };
+
+/** Audit event names for catalog entries of each kind (e.g. application.created). */
+export const AUDIT_PREFIX: Record<CatalogKind, string> = { provider: 'application', secret_type: 'secret_type', docs_page: 'docs_page' };
 
 /** A catalog entry by key; with `kind`, an entry of another kind is not found (routes stay separate). */
 export async function getApp(m: EntityManager, key: string, kind?: CatalogKind): Promise<ApplicationEntity> {
@@ -62,6 +65,25 @@ export function summarize(app: ApplicationEntity, rows: VersionEntity[]): CmsApp
   const ops = (published?.definition as { operations?: unknown[] } | undefined)?.operations;
   const shown = (published ?? open ?? rows[0])?.definition as Listing;
   const secretType = (published ?? open ?? rows[0])?.definition as { category?: SecretCategory; fields?: object } | undefined;
+  if (app.kind === 'docs_page') {
+    const page = (published ?? open ?? rows[0])?.definition as { section?: DocsSection; order?: number } | undefined;
+    return {
+      key: app.key,
+      kind: app.kind,
+      name: app.name,
+      description: app.description,
+      archived: !!app.archived_at,
+      publishedVersion: published?.version ?? null,
+      publishedAt: published?.published_at ?? null,
+      openVersion: open ? { version: open.version, status: open.status as 'DRAFT' | 'IN_REVIEW', availability: 'available' } : null,
+      operationCount: 0,
+      fieldCount: 0,
+      icon: 'file-text',
+      category: DOCS_SECTION_LABELS[page?.section ?? 'guides'] ?? 'Guides',
+      availability: published ? 'available' : null,
+      updatedAt: app.updated_at,
+    };
+  }
   if (app.kind === 'secret_type') {
     return {
       key: app.key,

@@ -16,8 +16,8 @@ export interface CmsSession {
 
 export interface CmsApplicationSummary {
   key: string;
-  /** provider: an application definition; secret_type: a secret type (spec 4.9.3). */
-  kind: 'provider' | 'secret_type';
+  /** provider: an application definition; secret_type: a secret type (spec 4.9.3); docs_page: a page of the documentation site. */
+  kind: 'provider' | 'secret_type' | 'docs_page';
   name: string;
   description: string;
   archived: boolean;
@@ -61,7 +61,7 @@ export interface CmsDiff {
 
 export interface CmsVersionDetail extends CmsVersionSummary {
   key: string;
-  kind: 'provider' | 'secret_type';
+  kind: 'provider' | 'secret_type' | 'docs_page';
   definition: unknown;
   /** Validation problems; a version can only be submitted with none. */
   issues: string[];

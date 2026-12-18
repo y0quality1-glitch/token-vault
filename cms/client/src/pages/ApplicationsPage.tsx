@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { KeyRound, Plus, Search } from 'lucide-react';
+import { FileText, KeyRound, Plus, Search } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { SECRET_CATEGORIES, SECRET_CATEGORY_LABELS, type CmsApplicationSummary, type SecretCategory } from '@token-vault/shared';
+import { DOCS_SECTIONS, DOCS_SECTION_LABELS, SECRET_CATEGORIES, SECRET_CATEGORY_LABELS, type CmsApplicationSummary, type SecretCategory } from '@token-vault/shared';
 import { Badge } from '@ui/badge';
 import { ProviderIcon } from '@ui/provider-icon';
 import { Button } from '@ui/button';
@@ -20,27 +20,32 @@ import { api } from '@/lib/api';
 import { KINDS, secretCategoryLabel, type CatalogKind } from '@/lib/kinds';
 import { relativeTime } from '@/lib/utils';
 
-/** Lists the catalog entries of one kind: applications (provider definitions) or secret types. */
+/** Lists the catalog entries of one kind: applications (provider definitions), secret types or docs pages. */
 export function ApplicationsPage({ kind = 'provider' }: { kind?: CatalogKind }) {
   const k = KINDS[kind];
   const secretTypes = kind === 'secret_type';
+  const docs = kind === 'docs_page';
+  const filtered = secretTypes || docs;
   const { user } = useAuth();
   const navigate = useNavigate();
-  const list = useQuery(secretTypes ? 'secret-types' : 'applications', () => api.page<CmsApplicationSummary>(`${k.apiBase}/getall`, { pageSize: 200 }));
+  const list = useQuery(secretTypes ? 'secret-types' : docs ? 'docs-pages' : 'applications', () => api.page<CmsApplicationSummary>(`${k.apiBase}/getall`, { pageSize: 200 }));
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('');
   const canCreate = user?.role === 'EDITOR' || user?.role === 'ADMIN';
 
-  // Secret types: filtered by search and category, ordered by category then name.
+  // Secret types and docs pages: filtered by search and category (a docs page's category is
+  // its section), ordered by category then name.
+  const categories: { value: string; label: string }[] = docs ? DOCS_SECTIONS.map((s) => ({ value: DOCS_SECTION_LABELS[s], label: DOCS_SECTION_LABELS[s] })) : SECRET_CATEGORIES.map((c) => ({ value: c, label: SECRET_CATEGORY_LABELS[c] }));
   const rows = useMemo(() => {
     const items = list.data?.items;
-    if (!items || !secretTypes) return items;
+    if (!items || !filtered) return items;
     const q = search.trim().toLowerCase();
+    const rank = (c: string) => (docs ? DOCS_SECTIONS.findIndex((s) => DOCS_SECTION_LABELS[s] === c) : SECRET_CATEGORIES.indexOf(c as SecretCategory));
     return items
       .filter((a) => (!category || a.category === category) && (!q || a.key.includes(q) || a.name.toLowerCase().includes(q) || a.description.toLowerCase().includes(q)))
-      .sort((a, b) => SECRET_CATEGORIES.indexOf(a.category as SecretCategory) - SECRET_CATEGORIES.indexOf(b.category as SecretCategory) || a.name.localeCompare(b.name));
-  }, [list.data, secretTypes, search, category]);
+      .sort((a, b) => rank(a.category) - rank(b.category) || a.name.localeCompare(b.name));
+  }, [list.data, filtered, docs, search, category]);
 
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
@@ -53,7 +58,9 @@ export function ApplicationsPage({ kind = 'provider' }: { kind?: CatalogKind }) 
       <PageHeader
         title={k.plural}
         description={
-          secretTypes
+          docs
+            ? 'Pages of the Token Vault documentation site. Pages are Markdown, reviewed and published like definitions; the site generator (npm run docs:build) turns every published page into the Mintlify site.'
+            : secretTypes
             ? 'Each secret type defines the structure of a secret: its fields, which of them are sensitive, how each is validated, the metadata kept with it and the lifecycle it supports. Published versions are signed and served to Token Vault and customer webhooks.'
             : 'Each application is a provider definition: where its API lives, how credentials are attached and which operations agents may be granted. Published versions are signed and served to Token Vault.'
         }
@@ -69,19 +76,23 @@ export function ApplicationsPage({ kind = 'provider' }: { kind?: CatalogKind }) 
         <ErrorState error={list.error} onRetry={list.reload} />
       ) : (
         <Card>
-          {secretTypes && (
+          {filtered && (
             <div className="flex flex-col gap-3 border-b border-slate-100 p-4 sm:flex-row sm:items-center">
               <div className="relative flex-1">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <Input aria-label="Search secret types" className="pl-9" placeholder="Search by name, key or description" value={search} onChange={(e) => setSearch(e.target.value)} />
+                <Input aria-label={`Search ${k.plural.toLowerCase()}`} className="pl-9" placeholder={docs ? 'Search by title, key or description' : 'Search by name, key or description'} value={search} onChange={(e) => setSearch(e.target.value)} />
               </div>
-              <Select aria-label="Category" className="sm:w-80" value={category} onChange={(e) => setCategory(e.target.value)}>
-                <option value="">All categories ({list.data?.items.length ?? 0})</option>
-                {SECRET_CATEGORIES.filter((c) => counts[c]).map((c) => (
-                  <option key={c} value={c}>
-                    {SECRET_CATEGORY_LABELS[c]} ({counts[c]})
-                  </option>
-                ))}
+              <Select aria-label={docs ? 'Section' : 'Category'} className="sm:w-80" value={category} onChange={(e) => setCategory(e.target.value)}>
+                <option value="">
+                  {docs ? 'All sections' : 'All categories'} ({list.data?.items.length ?? 0})
+                </option>
+                {categories
+                  .filter((c) => counts[c.value])
+                  .map((c) => (
+                    <option key={c.value} value={c.value}>
+                      {c.label} ({counts[c.value]})
+                    </option>
+                  ))}
               </Select>
             </div>
           )}
@@ -90,8 +101,8 @@ export function ApplicationsPage({ kind = 'provider' }: { kind?: CatalogKind }) 
             rows={rows}
             rowKey={(a) => a.key}
             onRowClick={(a) => navigate(`${k.basePath}/${a.key}`)}
-            empty={secretTypes ? (list.data?.items.length ? 'No secret types match.' : 'No secret types yet.') : 'No applications yet.'}
-            columns={secretTypes ? SECRET_TYPE_COLUMNS : APPLICATION_COLUMNS}
+            empty={filtered ? (list.data?.items.length ? `No ${k.plural.toLowerCase()} match.` : `No ${k.plural.toLowerCase()} yet.`) : 'No applications yet.'}
+            columns={docs ? DOCS_COLUMNS : secretTypes ? SECRET_TYPE_COLUMNS : APPLICATION_COLUMNS}
           />
         </Card>
       )}
@@ -180,9 +191,18 @@ const SECRET_TYPE_COLUMNS: Column<CmsApplicationSummary>[] = [
   updatedColumn,
 ];
 
+const DOCS_COLUMNS: Column<CmsApplicationSummary>[] = [
+  { key: 'name', header: 'Page', cell: (a) => nameCell(a, <FileText className="h-4 w-4" />) },
+  { key: 'category', header: 'Section', cell: (a) => <span className="text-sm">{a.category}</span>, hideBelow: 'md' },
+  SECRET_TYPE_COLUMNS[3]!,
+  SECRET_TYPE_COLUMNS[4]!,
+  updatedColumn,
+];
+
 function NewEntryDialog({ kind, open, onClose, onCreated }: { kind: CatalogKind; open: boolean; onClose: () => void; onCreated: (key: string) => void }) {
   const k = KINDS[kind];
   const secretType = kind === 'secret_type';
+  const docs = kind === 'docs_page';
   const [form, setForm] = useState({ key: '', name: '', description: '' });
   const create = useMutation((body: typeof form) => api.post<{ key: string }>(`${k.apiBase}/save`, body));
   const fe = create.fieldErrors;
@@ -219,12 +239,18 @@ function NewEntryDialog({ kind, open, onClose, onCreated }: { kind: CatalogKind;
           htmlFor="appKey"
           required
           error={fe.key}
-          hint={secretType ? 'Lower-case letters, digits and dashes, e.g. mongodb-atlas. Shares the key space with applications and cannot change later.' : 'Lower-case, e.g. jira. Prefixes every operation id and cannot change later.'}
+          hint={
+            docs
+              ? 'Lower-case letters, digits and dashes, e.g. rotating-secrets. The page lives at /<key> on the site; shares the key space with applications and cannot change later.'
+              : secretType
+              ? 'Lower-case letters, digits and dashes, e.g. mongodb-atlas. Shares the key space with applications and cannot change later.'
+              : 'Lower-case, e.g. jira. Prefixes every operation id and cannot change later.'
+          }
         >
-          <Input id="appKey" className="font-mono" value={form.key} onChange={(e) => setForm({ ...form, key: e.target.value.toLowerCase() })} placeholder={secretType ? 'mongodb-atlas' : 'jira'} invalid={!!fe.key} />
+          <Input id="appKey" className="font-mono" value={form.key} onChange={(e) => setForm({ ...form, key: e.target.value.toLowerCase() })} placeholder={docs ? 'rotating-secrets' : secretType ? 'mongodb-atlas' : 'jira'} invalid={!!fe.key} />
         </Field>
-        <Field label="Name" htmlFor="appName" required error={fe.name}>
-          <Input id="appName" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder={secretType ? 'MongoDB Atlas' : 'Jira Cloud'} invalid={!!fe.name} />
+        <Field label={docs ? 'Title' : 'Name'} htmlFor="appName" required error={fe.name}>
+          <Input id="appName" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder={docs ? 'Rotating secrets' : secretType ? 'MongoDB Atlas' : 'Jira Cloud'} invalid={!!fe.name} />
         </Field>
         <Field label="Description" htmlFor="appDescription" error={fe.description}>
           <Textarea id="appDescription" rows={2} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />

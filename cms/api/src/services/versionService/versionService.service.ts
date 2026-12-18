@@ -133,7 +133,8 @@ export default class VersionService extends BaseServices<VersionEntity, CmsVersi
         allowedHosts: hosts.allowedHosts,
       });
     }
-    const named = normalized as { name: string; description: string };
+    // Applications and secret types have a name; docs pages a title.
+    const named = normalized as { name?: string; title?: string; description: string };
     const t = now();
     const reviewNote = opts.direct ? `Published directly by an administrator (no separate review)${opts.note ? `: ${opts.note}` : ''}` : opts.note || null;
     const submitted = v.submitted_by ? {} : { submitted_by: user.id, submitted_at: t };
@@ -156,7 +157,7 @@ export default class VersionService extends BaseServices<VersionEntity, CmsVersi
     await m.update(VersionEntity, { id: v.id }, changes);
     await registerActiveKey(m);
     await addSignature(m, v.id, signed.digest, signed.signature);
-    await m.update(ApplicationEntity, { id: app.id }, { name: named.name, description: named.description, updated_at: t });
+    await m.update(ApplicationEntity, { id: app.id }, { name: named.name ?? named.title ?? app.name, description: named.description, updated_at: t });
     await audit(m, user, 'version.published', { key: app.key, version: v.version }, { kind: app.kind, digest: signed.digest, keyId: signed.keyId, supersedes: published?.version ?? null, hostChange: diff.hostChange, ...(hosts ? { hosts: hosts.allowedHosts } : {}), ...(opts.direct ? { direct: true } : {}) });
     return versionDetail(m, user, app, Object.assign(v, changes));
   }

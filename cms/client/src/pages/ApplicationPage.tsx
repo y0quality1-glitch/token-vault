@@ -23,6 +23,7 @@ import { formatDateTime } from '@/lib/utils';
 export function ApplicationPage({ kind = 'provider' }: { kind?: CatalogKind }) {
   const k = KINDS[kind];
   const secretType = kind === 'secret_type';
+  const docs = kind === 'docs_page';
   const key = useParams().key!;
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -48,7 +49,7 @@ export function ApplicationPage({ kind = 'provider' }: { kind?: CatalogKind }) {
           ) : a.publishedVersion ? (
             <>
               <Badge tone="green">Published v{a.publishedVersion}</Badge>
-              {!secretType && a.availability && <AvailabilityBadge availability={a.availability} />}
+              {kind === 'provider' && a.availability && <AvailabilityBadge availability={a.availability} />}
             </>
           ) : (
             <Badge>Not published</Badge>
@@ -74,7 +75,7 @@ export function ApplicationPage({ kind = 'provider' }: { kind?: CatalogKind }) {
                 Continue editing v{a.openVersion.version}
               </Button>
             )}
-            {!secretType && user?.role === 'ADMIN' && !a.archived && a.availability && (
+            {kind === 'provider' && user?.role === 'ADMIN' && !a.archived && a.availability && (
               <Button
                 variant={a.availability === 'coming_soon' ? 'primary' : 'outline'}
                 disabled={!!a.openVersion}
@@ -124,7 +125,12 @@ export function ApplicationPage({ kind = 'provider' }: { kind?: CatalogKind }) {
               columns={1}
               items={[
                 { label: 'Key', value: a.key, mono: true },
-                ...(secretType
+                ...(docs
+                  ? [
+                      { label: 'Section', value: a.category },
+                      { label: 'Site path', value: `/${a.key}`, mono: true },
+                    ]
+                  : secretType
                   ? [
                       { label: 'Category', value: secretCategoryLabel(a.category) },
                       { label: a.publishedVersion ? 'Fields (published)' : 'Fields (latest)', value: a.fieldCount },
@@ -176,7 +182,9 @@ function ArchiveDialog({ kind, open, appKey, onClose, onDone }: { kind: CatalogK
       onClose={onClose}
       title={`Archive ${k.noun}`}
       description={
-        kind === 'secret_type'
+        kind === 'docs_page'
+          ? 'It disappears from the signed catalog, so the next site build leaves the page out. Its versions are kept for the record.'
+          : kind === 'secret_type'
           ? 'It disappears from the signed catalog, so Token Vault stops offering it for new secrets. Its versions are kept for the record.'
           : 'It disappears from the signed catalog, so Token Vault stops offering it. Its versions are kept for the record.'
       }

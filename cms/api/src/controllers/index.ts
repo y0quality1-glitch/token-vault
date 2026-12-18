@@ -8,4 +8,4 @@ import ApplicationService from '../services/applicationService/applicationServic
 import { VersionController } from './versionController/versionController.controller';
 
 /** Every admin controller, mounted under PATH. Register new modules here (and in APP_ROUTES). */
-export const controllers = (): BaseController[] => [new APIHealthCheckController(), new AuthController(), new ApplicationController(), new ApplicationController(APP_ROUTES.SECRET_TYPE, new ApplicationService('secret_type')), new VersionController(), new AuditController()];
+export const controllers = (): BaseController[] => [new APIHealthCheckController(), new AuthController(), new ApplicationController(), new ApplicationController(APP_ROUTES.SECRET_TYPE, new ApplicationService('secret_type')), new ApplicationController(APP_ROUTES.DOCS_PAGE, new ApplicationService('docs_page')), new VersionController(), new AuditController()];

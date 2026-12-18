@@ -3,7 +3,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { orderedFields, type SignedDefinition } from '@token-vault/shared';
-import { SignatureError, verifySignedDefinition, verifySignedSecretType } from '@token-vault/shared/signing';
+import { SignatureError, verifySignedDefinition, verifySignedDocsPage, verifySignedSecretType } from '@token-vault/shared/signing';
 
 /**
  * End-to-end tests of the CMS API against a real PostgreSQL database. Skipped unless
@@ -419,5 +419,39 @@ suite('provider CMS workflow', () => {
 
     await ok(admin, '/secretType/archive', { key: 'payments-gateway', reason: 'Replaced by third-party-api' });
     expect((await secretTypes()).secret_types.some((t) => (t.definition as { key: string }).key === 'payments-gateway')).toBe(false);
+  });
+
+  it('takes a docs page from draft to a signed page in the docs catalog, with the same workflow', async () => {
+    const created = await call(editor, 'POST', '/api/v1/docsPage/save', { key: 'rotating-secrets', name: 'Rotating secrets', description: 'How rotation works' });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    expect((await fails(editor, '/docsPage/save', { key: 'github', name: 'Clash' })).code).toBe('KEY_TAKEN');
+    const draft = await version(editor, 'rotating-secrets', 1);
+    expect(draft).toMatchObject({ kind: 'docs_page', status: 'DRAFT', issues: [], definition: { title: 'Rotating secrets', section: 'guides' } });
+
+    // The title is the page heading: a top-level heading in the body is refused.
+    const bad = await ok(editor, '/version/save', { key: 'rotating-secrets', version: 1, definition: { ...draft.definition, body: '# Rotating\n\ntext' } });
+    expect(bad.issues[0]).toMatch(/^body: line 1 is a top-level heading/);
+    const body = '## When to rotate\n\nRotate on a schedule, and at once after a leak.\n';
+    await ok(editor, '/version/save', { key: 'rotating-secrets', version: 1, definition: { ...draft.definition, title: 'Rotating secrets safely', section: 'user-guide', order: 5, body } });
+    await ok(editor, '/version/submit', { key: 'rotating-secrets', version: 1 });
+    expect((await fails(editor, '/version/approve', { key: 'rotating-secrets', version: 1 })).code).toBe('ROLE_REQUIRED');
+    expect(await ok(publisher, '/version/approve', { key: 'rotating-secrets', version: 1, note: 'Reads well' })).toMatchObject({ status: 'PUBLISHED' });
+
+    // Listed under its own route with its section and new title; not in the other kinds' catalogs.
+    expect((await ok(editor, '/docsPage/getall', { pageSize: 50 })).find((p: { key: string }) => p.key === 'rotating-secrets')).toMatchObject({ kind: 'docs_page', name: 'Rotating secrets safely', category: 'User guide' });
+    expect((await call(editor, 'GET', '/api/v1/application/getbyid/rotating-secrets')).body.code).toBe('RECORD_NOT_FOUND');
+    const listing = (await call(null, 'GET', '/catalog/v1/docs')).body as unknown as { pages: SignedDefinition[] };
+    const env = listing.pages.find((p) => (p.definition as { key: string }).key === 'rotating-secrets')!;
+    expect(verifySignedDocsPage(env, m.config.SIGNING.publicKeyPem)).toMatchObject({ title: 'Rotating secrets safely', section: 'user-guide', order: 5, body });
+    // Signed under its own context: not valid as a provider definition or a secret type.
+    expect(() => verifySignedDefinition(env, m.config.SIGNING.publicKeyPem)).toThrow();
+    expect(() => verifySignedSecretType(env, m.config.SIGNING.publicKeyPem)).toThrow(SignatureError);
+    expect((await call(null, 'GET', '/catalog/v1/docs/rotating-secrets')).status).toBe(200);
+    expect((await call(null, 'GET', '/catalog/v1/secret-types/rotating-secrets')).status).toBe(404);
+    const [audit] = await ok(admin, '/audit/getall', { application: 'rotating-secrets' });
+    expect(audit).toMatchObject({ action: 'version.published', details: { kind: 'docs_page' } });
+
+    await ok(admin, '/docsPage/archive', { key: 'rotating-secrets', reason: 'Merged into managing-secrets' });
+    expect(((await call(null, 'GET', '/catalog/v1/docs')).body as unknown as { pages: SignedDefinition[] }).pages.some((p) => (p.definition as { key: string }).key === 'rotating-secrets')).toBe(false);
   });
 });
