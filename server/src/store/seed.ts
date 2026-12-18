@@ -173,6 +173,7 @@ export function buildSeed(): SeedData {
       previousCredentialLastUsedAt: null,
       credentialLastUsedAt: lastAccessAgo === null ? null : iso(-lastAccessAgo),
       credentialLastUsedIp: lastAccessAgo === null ? null : '10.20.0.15',
+      developerSignIn: false,
       status,
       lastAccessAt: lastAccessAgo === null ? null : iso(-lastAccessAgo),
       createdAt: iso(-createdAgo),

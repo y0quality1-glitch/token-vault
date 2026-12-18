@@ -65,7 +65,7 @@ test.describe.serial('agent API key hygiene (Demo Organization)', () => {
 
     await sql(`UPDATE agents SET credential_issued_at = now() - interval '120 days' WHERE id = $1`, [agentId]);
     await page.goto(`/agents/${agentId}`);
-    await expect(page.getByText(/Last used/)).toBeVisible();
+    await expect(page.getByRole('term').filter({ hasText: 'Last used' })).toBeVisible();
     await expect(page.getByText(/from 127\.0\.0\.1/)).toBeVisible();
     await expect(page.getByTestId('key-hygiene')).toContainText('Old key · 120 days');
     await expect(page.getByTestId('key-hygiene-note')).toContainText('past the organization');

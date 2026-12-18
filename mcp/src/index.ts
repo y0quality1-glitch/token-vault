@@ -10,7 +10,9 @@ import { createServer } from './server';
  * Configuration comes from the environment only (never command-line arguments, which
  * other users on the machine can see in the process list):
  *   TOKEN_VAULT_API_KEY  this agent's Token Vault credential (tvak_…), or a sub-agent's
- *                        delegation token (tvdt_…, created with the SDK's delegate()), required
+ *                        delegation token (tvdt_…, created with the SDK's delegate()). Not set: the
+ *                        developer session from `token-vault login` (hardening H6b) is used, so the
+ *                        editor acts as the agent you picked, on your behalf, with no key on disk
  *   TOKEN_VAULT_URL      control plane URL (default http://localhost:4000)
  *   TOKEN_VAULT_ORG      optional organization slug (audit attribution of failed auth)
  *   TOKEN_VAULT_TOOLS_REFRESH_S  how often to re-read the catalog for new or changed
@@ -42,16 +44,25 @@ async function main() {
   const traceId = randomBytes(16).toString('hex');
   const sessionId = process.env.TOKEN_VAULT_SESSION_ID || `mcp-${traceId.slice(0, 16)}`;
   try {
+    // A config that references an unset variable ("${TOKEN_VAULT_API_KEY}") counts as no key.
+    if (/^\$\{[^}]*\}$/.test(process.env.TOKEN_VAULT_API_KEY ?? '')) delete process.env.TOKEN_VAULT_API_KEY;
+    const developer = !process.env.TOKEN_VAULT_API_KEY && !process.env.TOKEN_VAULT_WORKLOAD_TOKEN_FILE;
     tv = new TokenVault({
-      userToken,
+      developerSession: developer,
+      userToken: developer ? undefined : userToken,
       sessionId,
       sessionLabel: process.env.TOKEN_VAULT_SESSION_LABEL || 'MCP session',
       traceparent: () => `00-${traceId}-${randomBytes(8).toString('hex')}-01`,
       organization: process.env.TOKEN_VAULT_ORG || undefined,
       onKeyExpiry: (at) => console.error(`[token-vault-mcp] warning: this API key stops working at ${at} (it was rotated, or it reaches the organization's maximum key age). Set TOKEN_VAULT_API_KEY to a new key and restart.`),
     });
+    if (developer) {
+      const s = await tv.developerSessionInfo();
+      console.error(`[token-vault-mcp] signed in as ${s.user.name} (${s.user.email}), acting as the agent "${s.agent.name}"; the session ends ${s.session_expires_at}`);
+    }
   } catch (e) {
-    console.error(`[token-vault-mcp] ${(e as Error).message}`);
+    const notSignedIn = (e as { code?: string }).code === 'NOT_SIGNED_IN' || (e as { code?: string }).code === 'SESSION_ENDED';
+    console.error(`[token-vault-mcp] ${(e as Error).message}${notSignedIn ? ' (or set TOKEN_VAULT_API_KEY to an agent key)' : ''}`);
     process.exit(1);
   }
   const server = createServer(tv);

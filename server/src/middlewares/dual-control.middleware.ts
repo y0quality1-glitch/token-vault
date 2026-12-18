@@ -160,5 +160,6 @@ export const relaxesSecurity = async (req: Request) => {
     const removed = (org.dualControl ?? []).filter((k) => !b.dualControl.includes(k));
     if (removed.length) parts.push(`dual control off for ${removed.join(', ')}`);
   }
+  if (Number.isInteger(b.developerSessionHours) && b.developerSessionHours > (org.developerSessionHours ?? 12)) parts.push(`developer sessions from ${org.developerSessionHours ?? 12} to ${b.developerSessionHours} hours`);
   return parts.length ? `Relax sign-in rules: ${parts.join('; ')}` : null;
 };

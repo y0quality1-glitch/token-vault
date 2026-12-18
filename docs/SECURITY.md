@@ -1,6 +1,6 @@
 # Security: threat model and hardening plan
 
-Status: assessment of the code on `main` (Secret Management phases 1–8), and a hardening phase in progress: **H1a** (two-step sign-in with authenticator apps, step-up, sessions, throttling), **H1b passkeys** and **H2** (decisions the webhook checks), **H3** (dual control and shared rate limits), **H4a** (row-level security and separate database roles), **H4b** (audit anchoring), **H4c** (alerts and SIEM export), **H1c** (single sign-on with OpenID Connect), the CI part of **H5** and **H6a** (agent API key hygiene) are done. **H6b** (developer sign-in for tools on a person's machine) is next.
+Status: assessment of the code on `main` (Secret Management phases 1–8), and a hardening phase in progress: **H1a** (two-step sign-in with authenticator apps, step-up, sessions, throttling), **H1b passkeys** and **H2** (decisions the webhook checks), **H3** (dual control and shared rate limits), **H4a** (row-level security and separate database roles), **H4b** (audit anchoring), **H4c** (alerts and SIEM export), **H1c** (single sign-on with OpenID Connect), the CI part of **H5**, **H6a** (agent API key hygiene) and **H6b** (developer sign-in) are done.
 
 ## Summary
 
@@ -228,9 +228,34 @@ An API key is a long-lived bearer secret. It often ends up in a `.env` file or a
 - **Relaxing** the rules (a longer age, more unused days, turning a rule or its enforcement off) needs a second person when dual control covers alert rules.
 - **Limits:** a key is still a bearer secret until it ages out. The rules are read once per 30 seconds per instance, so another instance can take that long to apply a change. Agents that sign in with workload identity don't need their key: let it go unused, and enforcement will turn it off.
 
-#### H6b. Developer sign-in (next)
+#### H6b. Developer sign-in
 
-Tools on a person's machine (the CLI, the MCP server in an editor) sign in as that person, with single sign-on and two-step sign-in, instead of holding a `tvak_` key. The person picks an agent they may use, and the session acts as that agent for that person: both the agent's grants and the person's membership apply, and the audit shows both. Tokens are short-lived and kept in the operating system's keychain.
+*Status: built.*
+
+Tools on a person's machine (`token-vault login`, the MCP server in an editor) sign in as that person instead of holding a `tvak_` key. This uses the OAuth device authorization grant (RFC 8628).
+
+- **Flow:**
+  1. The tool shows a short code.
+  2. The person signs in to the console as usual (single sign-on, second factor) at `/device`.
+  3. They see the tool's name and source address, pick an agent, and approve with a fresh second factor.
+  4. The tool receives an access token (`tvus_`, one hour) and a refresh token (`tvur_`) that lasts for the session: 12 hours by default, 1 to 168 per organization.
+  - Device codes are single use and valid for ten minutes. Polling faster than every five seconds is slowed down.
+- **Acting for the person:** the session acts as the agent with the person as the acting user. The agent's grants and policies apply, a grant that refuses acting for users refuses it, and the access log records both. The person can't approve an operation their own session asked for.
+- **Who:** the agent must allow developer sign-in (off by default, and turning it on is audited as a warning). The person must be its owner or hold `agent:manage:any`.
+- **Checked on every request:** that the person is still an active member who may use the agent, and that the agent is active and still allows developer sign-in. If not, the session ends. Sessions are listed on the agent page, and the person, the agent's owner or an administrator can end one.
+- **Narrower than a key:** developer sessions can't read raw secrets or delegate to sub-agents. Those stay with workloads (the agent's key or workload identity).
+- **On the machine:** tokens are kept in the operating system's store through its own tools, with no native modules:
+  - Windows: DPAPI for the user;
+  - macOS: the login Keychain;
+  - Linux: the Secret Service through `secret-tool`;
+  - otherwise a 0600 file, and the CLI says so.
+
+  Secrets reach those tools on stdin, never on the command line.
+- **Phishing:** the device flow can be abused by someone who sends a person a code and asks them to approve it. The console shows the tool's name, address and start time, and warns to approve only a sign-in the person started themselves just now. Approval needs a fresh second factor.
+- **Limits:**
+  - A stolen refresh token works from anywhere until the session ends or someone ends it. It is not rotated, so several processes can share a session.
+  - Anything running as the person can use the stored session through the same OS store. That is the same exposure as the person's browser session, but it no longer outlives their access.
+  - Requests are not bound to the device that signed in (no proof-of-possession).
 
 ### Later, if customers need it
 

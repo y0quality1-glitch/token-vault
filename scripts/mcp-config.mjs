@@ -20,6 +20,16 @@ const projectJson = {
     },
   },
 };
+// Hardening H6b: no key at all. The person runs `npm run tv -- login`; the server uses that session.
+const signedInJson = {
+  mcpServers: {
+    'token-vault': {
+      command: node,
+      args: [bin],
+      env: { TOKEN_VAULT_URL: url },
+    },
+  },
+};
 const desktopJson = {
   mcpServers: {
     'token-vault': {
@@ -31,6 +41,15 @@ const desktopJson = {
 };
 
 console.log(`Token Vault MCP server: ${bin}
+
+── Recommended on your own machine: sign in as yourself, no key (.mcp.json) ──
+${JSON.stringify(signedInJson, null, 2)}
+
+Then sign in once (approve it in the console; the agent must allow developer sign-in):
+  npm run tv -- login${url === 'http://localhost:4000' ? '' : ` --url ${url}`}
+The session is kept in your operating system's credential store and acts as the agent for you.
+
+── With an agent API key instead ──
 Get an agent credential first: Agents → (agent) → Rotate API credential. It is shown once.
 
 ── Claude Code, project-scoped (.mcp.json; the key stays in your shell, not in the file) ──

@@ -35,6 +35,6 @@ export class OrganizationController extends BaseController {
       this.service.liftEmergencyStop(orgCtx(req), req.body as LiftEmergencyStopDto),
     );
     // Hardening H1a: who must use a second factor, and the idle timeout of console sessions.
-    this.route('post', '/security', [requirePermission(PERMISSIONS.ORG_MANAGE), requireRecentMfa, dualControl('security_settings', relaxesSecurity)], (req) => new AuthService().setOrganizationSecurity(orgCtx(req) as never, (req.body ?? {}) as { mfaRequirement?: 'off' | 'admins' | 'all'; sessionIdleMinutes?: number; dualControl?: string[] }));
+    this.route('post', '/security', [requirePermission(PERMISSIONS.ORG_MANAGE), requireRecentMfa, dualControl('security_settings', relaxesSecurity)], (req) => new AuthService().setOrganizationSecurity(orgCtx(req) as never, (req.body ?? {}) as { mfaRequirement?: 'off' | 'admins' | 'all'; sessionIdleMinutes?: number; dualControl?: string[]; developerSessionHours?: number }));
   }
 }

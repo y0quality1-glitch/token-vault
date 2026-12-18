@@ -1,5 +1,5 @@
 import { Transform } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
 import { isValidCidr } from '../../../lib/net';
 import { Check, trim } from '../common/validators';
 
@@ -55,6 +55,11 @@ export class AgentDto {
   @Transform(trimEach)
   @Check((list: unknown[]) => ((list ?? []).every((x) => typeof x === 'string' && isValidCidr(x)) ? null : 'Use IPv4 CIDR notation, e.g. 10.0.0.0/16'))
   allowedCidrs: string[] = [];
+
+  /** Hardening H6b: people who may use the agent can sign in as it from their own tools. Omitted on update: unchanged. */
+  @IsOptional()
+  @IsBoolean()
+  developerSignIn?: boolean;
 }
 
 /** POST /agent/rotateCredential: graceMinutes = how long the replaced key keeps working (0 = stops at once; at most 24 h). */

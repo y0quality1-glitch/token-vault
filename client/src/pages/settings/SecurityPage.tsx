@@ -466,7 +466,7 @@ const REQUIREMENTS: { value: MfaRequirement; label: string }[] = [
 function OrganizationPolicyCard({ org }: { org: Organization }) {
   const toast = useToast();
   const { refresh } = useAuth();
-  const init = () => ({ mfaRequirement: org.mfaRequirement ?? 'off', sessionIdleMinutes: String(org.sessionIdleMinutes ?? 30), dualControl: [...(org.dualControl ?? [])] as DualControlKind[] });
+  const init = () => ({ mfaRequirement: org.mfaRequirement ?? 'off', sessionIdleMinutes: String(org.sessionIdleMinutes ?? 30), developerSessionHours: String(org.developerSessionHours ?? 12), dualControl: [...(org.dualControl ?? [])] as DualControlKind[] });
   const [f, setF] = useState(init);
   useEffect(() => setF(init()), [org]);
   const save = useMutation((body: unknown) => api.post<Organization>('/organization/security', body));
@@ -488,6 +488,9 @@ function OrganizationPolicyCard({ org }: { org: Organization }) {
           <Field label="Sign out after inactivity (minutes)" htmlFor="org-idle" error={save.fieldErrors.sessionIdleMinutes} hint="5 to 480">
             <Input id="org-idle" type="number" min={5} max={480} value={f.sessionIdleMinutes} onChange={(e) => setF({ ...f, sessionIdleMinutes: e.target.value })} />
           </Field>
+          <Field label="Developer sessions last (hours)" htmlFor="org-dev-hours" error={save.fieldErrors.developerSessionHours} hint="1 to 168. How long a tool signed in with token-vault login works before its person signs in again.">
+            <Input id="org-dev-hours" type="number" min={1} max={168} value={f.developerSessionHours} onChange={(e) => setF({ ...f, developerSessionHours: e.target.value })} />
+          </Field>
         </div>
         <fieldset className="space-y-1.5">
           <legend className="text-sm font-medium text-slate-700">Dual control: a second person (Owner or Security Admin) approves</legend>
@@ -499,7 +502,7 @@ function OrganizationPolicyCard({ org }: { org: Organization }) {
         <Button
           loading={save.pending}
           onClick={async () => {
-            const r = await save.run({ mfaRequirement: f.mfaRequirement, sessionIdleMinutes: Number(f.sessionIdleMinutes), dualControl: f.dualControl });
+            const r = await save.run({ mfaRequirement: f.mfaRequirement, sessionIdleMinutes: Number(f.sessionIdleMinutes), developerSessionHours: Number(f.developerSessionHours), dualControl: f.dualControl });
             if (r) {
               toast.success('Sign-in rules saved');
               await refresh();

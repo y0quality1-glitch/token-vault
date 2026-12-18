@@ -1,8 +1,9 @@
 import { asSystem, currentSourceIp, setScopeOrganization } from '../../databases/scope';
 import { HttpError } from '../../lib/errors';
 import { agentKeyHygiene, keyPolicyFor, recordKeyUse, upcomingKeyExpiry } from '../agentService/keyHygiene';
-import { WORKLOAD_SESSION_PREFIX } from '@token-vault/shared';
+import { DEVELOPER_ACCESS_PREFIX, WORKLOAD_SESSION_PREFIX } from '@token-vault/shared';
 import { resolveWorkloadSession } from '../workloadIdentityService/workloadIdentityService.service';
+import { resolveDeveloperSession, type ResolvedDeveloperSession } from '../developerSignInService/developerSignInService.service';
 import { z } from 'zod';
 import {
   DECISION_CODES,
@@ -114,6 +115,8 @@ export async function executeAgentRequest(ctx: ExecuteContext): Promise<{ status
   let actingUser: ActingUser | null = null;
   /** Set when a sub-agent sent the request with a delegation token. */
   let viaDelegation: DelegationRef | null = null;
+  /** Hardening H6b: a developer session acts as the agent on behalf of the person who signed in. */
+  let developer: ResolvedDeveloperSession | null = null;
   let delegationNote: { used: number; max: number | null } | null = null;
   /** Set when a Filter responses policy shaped the result. */
   let filtering: FilteringSummary | null = null;
@@ -259,6 +262,9 @@ export async function executeAgentRequest(ctx: ExecuteContext): Promise<{ status
       delegation = d.ctx;
       viaDelegation = refOf(d.ctx.delegation);
     }
+  } else if (token.startsWith(DEVELOPER_ACCESS_PREFIX)) {
+    developer = await resolveDeveloperSession(token, ctx.sourceIp);
+    verified = developer ? { agent: developer.agent, ok: true, keyExpiresAt: null } : { agent: null, ok: false, keyExpiresAt: null, reason: 'Developer session is invalid, expired or ended; sign in again (token-vault login).' };
   } else if (token.startsWith(WORKLOAD_SESSION_PREFIX)) {
     // A workload signed in with its platform identity: its session authenticates as the bound agent.
     const a = await resolveWorkloadSession(token);
@@ -292,7 +298,7 @@ export async function executeAgentRequest(ctx: ExecuteContext): Promise<{ status
     step: 1,
     name: CHECK_NAMES[0],
     passed: true,
-    detail: `Authenticated as ${agent.name} (${agent.id}) from ${delegation ? `delegation ${delegation.delegation.id} to sub-agent "${delegation.delegation.label}"` : 'credential'}${verified.keyExpiresAt ? (verified.maxAge ? `; this key reaches the organization's maximum age and stops working at ${verified.keyExpiresAt}` : `; this key was rotated and stops working at ${verified.keyExpiresAt}`) : ''}`,
+    detail: `Authenticated as ${agent.name} (${agent.id}) from ${delegation ? `delegation ${delegation.delegation.id} to sub-agent "${delegation.delegation.label}"` : developer ? `developer session ${developer.session.id} of ${developer.actingUser.name} (${developer.session.clientName})` : 'credential'}${verified.keyExpiresAt ? (verified.maxAge ? `; this key reaches the organization's maximum age and stops working at ${verified.keyExpiresAt}` : `; this key was rotated and stops working at ${verified.keyExpiresAt}`) : ''}`,
   };
 
   // ---- Request validation (malformed requests are denied and audited)
@@ -334,6 +340,13 @@ export async function executeAgentRequest(ctx: ExecuteContext): Promise<{ status
       return respond({ ...base, status: 403, orgId, agent, integration, operation: operation.id, resource, decision: 'DENY', code: DECISION_CODES.DELEGATION_DENIED, reason, checks: [authCheck, ...skippedChecks(2)], idempotencyKey: req.idempotency_key ?? null });
     }
     actingUser = delegation.delegation.onBehalfOf;
+  } else if (developer) {
+    // The person who signed in is the acting user; grants that do not allow acting for users refuse it.
+    if (req.on_behalf_of !== undefined) {
+      const reason = `A developer session acts for ${developer.actingUser.name}, who signed in; it does not send a user token. Nothing was run.`;
+      return respond({ ...base, status: 403, orgId, agent, integration, operation: operation.id, resource, decision: 'DENY', code: DECISION_CODES.USER_TOKEN_INVALID, reason, checks: [authCheck, ...skippedChecks(2)], idempotencyKey: req.idempotency_key ?? null });
+    }
+    actingUser = developer.actingUser;
   } else if (req.on_behalf_of !== undefined) {
     const issuers = await userIssuerRepo.listIssuers(orgId);
     const verifiedUser = verifyUserToken(req.on_behalf_of, issuers);
@@ -667,6 +680,8 @@ export async function verifyAgentKey(token: string): Promise<{ agent: AgentRecor
  */
 export async function authenticate(authorization: string | undefined, onPreviousKey?: (expiresAt: string) => void): Promise<AgentRecord | null> {
   const token = /^Bearer\s+(\S+)$/i.exec(authorization ?? '')?.[1] ?? '';
+  // A developer session (H6b) authenticates as its agent, on behalf of the person who signed in.
+  if (token.startsWith(DEVELOPER_ACCESS_PREFIX)) return (await resolveDeveloperSession(token, currentSourceIp()))?.agent ?? null;
   // A workload session (signed in with its platform identity) authenticates as its agent.
   if (token.startsWith(WORKLOAD_SESSION_PREFIX)) return resolveWorkloadSession(token);
   const v = await verifyAgentKey(token);
@@ -679,13 +694,18 @@ export async function authenticate(authorization: string | undefined, onPrevious
 
 /**
  * Resolves the caller of the agent API: an agent (by its API key) or a sub-agent (by a
- * delegation token, acting as that agent, narrowed). Null when neither is valid and active.
+ * delegation token, acting as that agent, narrowed), or a person's developer session (acting as that
+ * agent on their behalf; `developer` is set). Null when none is valid and active.
  */
-export async function authenticateCaller(authorization: string | undefined, onPreviousKey?: (expiresAt: string) => void): Promise<{ agent: AgentRecord; delegation: DelegationContext | null } | null> {
+export async function authenticateCaller(authorization: string | undefined, onPreviousKey?: (expiresAt: string) => void): Promise<{ agent: AgentRecord; delegation: DelegationContext | null; developer?: ResolvedDeveloperSession | null } | null> {
   const token = /^Bearer\s+(\S+)$/i.exec(authorization ?? '')?.[1] ?? '';
   if (token.startsWith(DELEGATION_TOKEN_PREFIX)) {
     const d = await resolveDelegationToken(token);
     return d.ok ? { agent: d.agent, delegation: d.ctx } : null;
+  }
+  if (token.startsWith(DEVELOPER_ACCESS_PREFIX)) {
+    const developer = await resolveDeveloperSession(token, currentSourceIp());
+    return developer ? { agent: developer.agent, delegation: null, developer } : null;
   }
   const agent = await authenticate(authorization, onPreviousKey);
   return agent ? { agent, delegation: null } : null;

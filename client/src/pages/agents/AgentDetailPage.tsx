@@ -1,5 +1,6 @@
 import { DelegationsCard } from '@/components/grant/DelegationsCard';
 import { KeyHygieneBadges, keyHygieneNote } from '@/components/agent/KeyHygiene';
+import { DeveloperSessionsCard } from '@/components/agent/DeveloperSessionsCard';
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Ban, Bot, KeyRound, Power, RefreshCw, ShieldOff } from 'lucide-react';
@@ -195,6 +196,7 @@ export function AgentDetailPage() {
             </CardBody>
           </Card>
           <AgentSecretsCard agentId={a.id} className="xl:col-span-3" />
+          <DeveloperSessionsCard agentId={a.id} enabled={a.developerSignIn} />
         </div>
       )}
 

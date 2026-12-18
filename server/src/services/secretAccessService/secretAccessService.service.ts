@@ -274,6 +274,8 @@ export default class SecretAccessService {
     const c = await authenticateCaller(authorization, onPreviousKey);
     if (!c) throw new SecretAccessError(401, 'AGENT_UNAUTHENTICATED', 'Invalid agent credential');
     if (c.delegation) throw new SecretAccessError(403, 'DELEGATION_NOT_ALLOWED', 'Sub-agents cannot read secrets; use the agent’s own key');
+    // H6b: raw secret values go to workloads (the agent's key or workload identity), not to a person's tools.
+    if (c.developer) throw new SecretAccessError(403, 'DEVELOPER_SESSION_NOT_ALLOWED', 'Developer sessions cannot read secrets; the agent reads them with its own key or workload identity');
     return c.agent;
   }
 

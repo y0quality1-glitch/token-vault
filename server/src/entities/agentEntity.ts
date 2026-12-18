@@ -68,6 +68,10 @@ export class AgentEntity extends BaseEntity {
   @Column({ name: 'credential_last_used_ip', type: 'text', nullable: true })
   credentialLastUsedIp!: string | null;
 
+  /** Hardening H6b: people who may use this agent can sign in as it from their own tools. */
+  @Column({ name: 'developer_sign_in', type: 'boolean', default: false })
+  developerSignIn!: boolean;
+
   @Column({ name: 'status', type: 'text' })
   status!: AgentStatus;
 

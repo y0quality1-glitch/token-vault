@@ -28,6 +28,7 @@
     "db:init": "docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U token_vault -d postgres -f /docker-entrypoint-initdb.d/pg-init.sql",
     "mcp:config": "node scripts/mcp-config.mjs",
     "mcp": "npm run start -w mcp",
+    "tv": "node sdk/bin/token-vault.mjs",
     "cms:rotate-key": "node scripts/rotate-cms-key.mjs",
     "vault:rotate-key": "node scripts/rotate-vault-key.mjs",
     "webhook:rotate-secret": "node scripts/rotate-webhook-secret.mjs",
