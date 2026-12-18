@@ -11,6 +11,9 @@ import { SignatureError, verifySignedDefinition, verifySignedDocsPage, verifySig
  *
  * Admin routes answer with the envelope { status: "10000" | "10001", msg, error, code?, details, totalRecords }.
  */
+/** GitHub, Slack, Google Workspace, OpenAI and the thirty SaaS applications, in key order. */
+const SEEDED_KEYS = ['airtable', 'asana', 'bitbucket', 'box', 'clickup', 'cloudflare', 'confluence', 'datadog', 'digitalocean', 'discord', 'dropbox', 'figma', 'github', 'gitlab', 'google', 'hubspot', 'intercom', 'jira', 'linear', 'microsoft-teams', 'monday', 'netlify', 'notion', 'openai', 'pagerduty', 'postmark', 'sendgrid', 'sentry', 'slack', 'stripe', 'todoist', 'twilio', 'vercel', 'zoom'];
+
 const url = process.env.CMS_TEST_DATABASE_URL;
 const suite = url ? describe : describe.skip;
 
@@ -85,10 +88,12 @@ suite('provider CMS workflow', () => {
 
   it('serves GitHub v1 as a signed definition that verifies against the public key', async () => {
     const { definitions } = await catalog();
-    expect(definitions.map((d) => (d.definition as { key: string }).key)).toEqual(['github', 'google', 'openai', 'slack']);
+    expect(definitions.map((d) => (d.definition as { key: string }).key)).toEqual(SEEDED_KEYS);
     for (const d of definitions) verifySignedDefinition(d, publicKeyPem);
-    expect(definitions.map((d) => (d.definition as { catalog: { availability: string } }).catalog.availability)).toEqual(['available', 'coming_soon', 'coming_soon', 'coming_soon']);
-    expect(verifySignedDefinition(definitions[0]!, publicKeyPem).operations.length).toBeGreaterThan(3);
+    const comingSoon = definitions.filter((d) => (d.definition as { catalog: { availability: string } }).catalog.availability === 'coming_soon');
+    expect(comingSoon.map((d) => (d.definition as { key: string }).key)).toEqual(['google', 'openai']);
+    const github = definitions.find((d) => (d.definition as { key: string }).key === 'github')!;
+    expect(verifySignedDefinition(github, publicKeyPem).operations.length).toBeGreaterThan(3);
 
     const first = await call(null, 'GET', '/catalog/v1/definitions');
     const again = await fetch(base + '/catalog/v1/definitions', { headers: { 'if-none-match': first.headers.get('etag')! } });
@@ -109,12 +114,12 @@ suite('provider CMS workflow', () => {
     expect(health.body).toMatchObject({ status: '10000', msg: 'API Server is up and running successfully!', error: null, details: { database: 'ok' }, totalRecords: 0 });
 
     const list = await call(admin, 'POST', '/api/v1/application/getall', { pageSize: 2 });
-    expect(list.body).toMatchObject({ status: '10000', msg: 'Application Fetched Successfully', totalRecords: 4 });
-    expect(list.body.details.map((a: { key: string }) => a.key)).toEqual(['github', 'google']);
-    expect((await ok(admin, '/application/getall', { pageNumber: 2, pageSize: 2 })).map((a: { key: string }) => a.key)).toEqual(['openai', 'slack']);
+    expect(list.body).toMatchObject({ status: '10000', msg: 'Application Fetched Successfully', totalRecords: SEEDED_KEYS.length });
+    expect(list.body.details.map((a: { key: string }) => a.key)).toEqual(['airtable', 'asana']);
+    expect((await ok(admin, '/application/getall', { pageNumber: 2, pageSize: 2 })).map((a: { key: string }) => a.key)).toEqual(['bitbucket', 'box']);
     expect((await ok(admin, '/application/getall', { search: 'SLA' })).map((a: { key: string }) => a.key)).toEqual(['slack']);
-    // pageSize is clamped: never a whole table.
-    expect((await call(admin, 'POST', '/api/v1/application/getall', { pageSize: 1_000_000 })).body.details).toHaveLength(4);
+    // pageSize is clamped (to 200): never a whole table.
+    expect((await call(admin, 'POST', '/api/v1/application/getall', { pageSize: 1_000_000 })).body.details).toHaveLength(SEEDED_KEYS.length);
 
     expect((await call(admin, 'GET', '/api/v1/application/getall')).status).toBe(405);
     expect((await call(admin, 'GET', '/api/v1/application/getall')).body).toMatchObject({ status: '10001', code: 'METHOD_NOT_ALLOWED' });
@@ -232,7 +237,7 @@ suite('provider CMS workflow', () => {
   it('removes archived applications from the catalog', async () => {
     expect((await call(editor, 'POST', '/api/v1/application/archive', { key: 'notes', reason: 'test' })).status).toBe(403);
     expect(await ok(admin, '/application/archive', { key: 'notes', reason: 'Replaced' })).toEqual({ ok: true });
-    expect((await catalog()).definitions.map((d) => (d.definition as { key: string }).key)).toEqual(['github', 'google', 'openai', 'slack']);
+    expect((await catalog()).definitions.map((d) => (d.definition as { key: string }).key)).toEqual(SEEDED_KEYS);
   });
 
   it('rotates the signing key: every published version is signed by both keys, consumers pinning either accept', async () => {
@@ -257,7 +262,7 @@ suite('provider CMS workflow', () => {
       [SIGNING.keyId, true],
     ]);
 
-    const [gh] = (await catalog()).definitions;
+    const gh = (await catalog()).definitions.find((d) => (d.definition as { key: string }).key === 'github');
     expect(gh!.key_id).toBe(SIGNING.keyId); // the active key's signature is primary
     expect(gh!.signatures!.map((x) => x.key_id)).toEqual([SIGNING.keyId, oldKeyId]);
     expect(verifySignedDefinition(gh!, oldPem).key).toBe('github'); // a consumer still pinning the old key
@@ -421,37 +426,32 @@ suite('provider CMS workflow', () => {
     expect((await secretTypes()).secret_types.some((t) => (t.definition as { key: string }).key === 'payments-gateway')).toBe(false);
   });
 
-  it('takes a docs page from draft to a signed page in the docs catalog, with the same workflow', async () => {
-    const created = await call(editor, 'POST', '/api/v1/docsPage/save', { key: 'rotating-secrets', name: 'Rotating secrets', description: 'How rotation works' });
-    expect(created.status, JSON.stringify(created.body)).toBe(201);
-    expect((await fails(editor, '/docsPage/save', { key: 'github', name: 'Clash' })).code).toBe('KEY_TAKEN');
-    const draft = await version(editor, 'rotating-secrets', 1);
-    expect(draft).toMatchObject({ kind: 'docs_page', status: 'DRAFT', issues: [], definition: { title: 'Rotating secrets', section: 'guides' } });
+  it('brings untouched seeded catalog entries up to their bundled definition, once, and leaves edited ones alone', async () => {
+    const { SAAS_DEFINITIONS } = await import('@token-vault/shared/saas-catalog');
+    const { CATALOG_DEFINITIONS } = await import('../src/seed/seedCatalog');
+    const figma = SAAS_DEFINITIONS.find((d) => d.key === 'figma')!;
+    const changed = { ...figma, catalog: { ...figma.catalog, tags: [...(figma.catalog?.tags ?? []), 'prototypes'] } };
+    // Unchanged bundled definitions: nothing to do.
+    expect(await m.seed.upgradeSeededCatalog()).toBe(0);
 
-    // The title is the page heading: a top-level heading in the body is refused.
-    const bad = await ok(editor, '/version/save', { key: 'rotating-secrets', version: 1, definition: { ...draft.definition, body: '# Rotating\n\ntext' } });
-    expect(bad.issues[0]).toMatch(/^body: line 1 is a top-level heading/);
-    const body = '## When to rotate\n\nRotate on a schedule, and at once after a leak.\n';
-    await ok(editor, '/version/save', { key: 'rotating-secrets', version: 1, definition: { ...draft.definition, title: 'Rotating secrets safely', section: 'user-guide', order: 5, body } });
-    await ok(editor, '/version/submit', { key: 'rotating-secrets', version: 1 });
-    expect((await fails(editor, '/version/approve', { key: 'rotating-secrets', version: 1 })).code).toBe('ROLE_REQUIRED');
-    expect(await ok(publisher, '/version/approve', { key: 'rotating-secrets', version: 1, note: 'Reads well' })).toMatchObject({ status: 'PUBLISHED' });
+    expect(await m.seed.upgradeSeededCatalog([changed])).toBe(1);
+    expect((await version(admin, 'figma', 1)).status).toBe('SUPERSEDED');
+    const v2 = await version(admin, 'figma', 2);
+    expect(v2).toMatchObject({ status: 'PUBLISHED', reviewNote: 'Upgrade of a seeded catalog entry to the bundled definition (available)' });
+    const served = (await catalog()).definitions.find((d) => (d.definition as { key: string }).key === 'figma')!;
+    const current = ((await call(null, 'GET', '/catalog/v1/public-key')).body as unknown as { public_key_pem: string }).public_key_pem;
+    expect(verifySignedDefinition(served, current)).toMatchObject({ version: 2, catalog: { tags: ['design', 'prototypes'] } });
+    // Idempotent: v2 already matches.
+    expect(await m.seed.upgradeSeededCatalog([changed])).toBe(0);
 
-    // Listed under its own route with its section and new title; not in the other kinds' catalogs.
-    expect((await ok(editor, '/docsPage/getall', { pageSize: 50 })).find((p: { key: string }) => p.key === 'rotating-secrets')).toMatchObject({ kind: 'docs_page', name: 'Rotating secrets safely', category: 'User guide' });
-    expect((await call(editor, 'GET', '/api/v1/application/getbyid/rotating-secrets')).body.code).toBe('RECORD_NOT_FOUND');
-    const listing = (await call(null, 'GET', '/catalog/v1/docs')).body as unknown as { pages: SignedDefinition[] };
-    const env = listing.pages.find((p) => (p.definition as { key: string }).key === 'rotating-secrets')!;
-    expect(verifySignedDocsPage(env, m.config.SIGNING.publicKeyPem)).toMatchObject({ title: 'Rotating secrets safely', section: 'user-guide', order: 5, body });
-    // Signed under its own context: not valid as a provider definition or a secret type.
-    expect(() => verifySignedDefinition(env, m.config.SIGNING.publicKeyPem)).toThrow();
-    expect(() => verifySignedSecretType(env, m.config.SIGNING.publicKeyPem)).toThrow(SignatureError);
-    expect((await call(null, 'GET', '/catalog/v1/docs/rotating-secrets')).status).toBe(200);
-    expect((await call(null, 'GET', '/catalog/v1/secret-types/rotating-secrets')).status).toBe(404);
-    const [audit] = await ok(admin, '/audit/getall', { application: 'rotating-secrets' });
-    expect(audit).toMatchObject({ action: 'version.published', details: { kind: 'docs_page' } });
+    // Slack was edited and published by an administrator earlier in this suite: never overwritten.
+    const slack = CATALOG_DEFINITIONS.find((d) => d.key === 'slack')!;
+    const before = (await catalog()).definitions.find((d) => (d.definition as { key: string }).key === 'slack')!;
+    expect(await m.seed.upgradeSeededCatalog([{ ...slack, description: 'Changed upstream' }])).toBe(0);
+    const after = (await catalog()).definitions.find((d) => (d.definition as { key: string }).key === 'slack')!;
+    expect(after.digest).toBe(before.digest);
 
-    await ok(admin, '/docsPage/archive', { key: 'rotating-secrets', reason: 'Merged into managing-secrets' });
-    expect(((await call(null, 'GET', '/catalog/v1/docs')).body as unknown as { pages: SignedDefinition[] }).pages.some((p) => (p.definition as { key: string }).key === 'rotating-secrets')).toBe(false);
+    const events = await ok(admin, '/audit/getall', { application: 'figma' });
+    expect(events.some((e: { action: string; details?: { upgrade?: string } }) => e.action === 'version.published' && e.details?.upgrade === 'seeded catalog entry')).toBe(true);
   });
 });

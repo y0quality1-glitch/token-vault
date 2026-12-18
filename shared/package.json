@@ -9,6 +9,7 @@
     ".": "./src/index.ts",
     "./signing": "./src/providers/signing.ts",
     "./catalog-sync": "./src/providers/catalog-sync.ts",
+    "./saas-catalog": "./src/providers/saas-catalog.ts",
     "./secret-type-sync": "./src/secrets/catalog-sync.ts"
   },
   "scripts": {

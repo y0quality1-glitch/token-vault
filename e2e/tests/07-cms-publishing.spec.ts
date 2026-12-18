@@ -45,8 +45,10 @@ test.describe.serial('provider CMS: define, review and publish an application', 
   test('the seeded definitions are published and signed', async ({ request }) => {
     const { public_key_pem } = await (await request.get(`${CMS_API}/catalog/v1/public-key`)).json();
     const { definitions } = (await (await request.get(`${CMS_API}/catalog/v1/definitions`)).json()) as { definitions: SignedDefinition[] };
-    // GitHub, plus the catalog entries the CMS seeds as "coming soon".
-    expect(definitions.map((d) => verifySignedDefinition(d, public_key_pem).key)).toEqual(['github', 'google', 'openai', 'slack']);
+    // GitHub, Slack and the thirty SaaS applications (available), Google Workspace and OpenAI (coming soon).
+    const keys = definitions.map((d) => verifySignedDefinition(d, public_key_pem).key);
+    expect(keys).toHaveLength(34);
+    expect(keys).toEqual(expect.arrayContaining(['github', 'slack', 'gitlab', 'jira', 'pagerduty', 'stripe', 'google', 'openai']));
   });
 
   test('an editor drafts a new application and must fix validation problems before submitting', async () => {
