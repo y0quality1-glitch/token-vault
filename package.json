@@ -40,7 +40,7 @@
     "docs:check": "tsx scripts/docs/build.mts && cd docs-site && npx --yes mint@latest validate && npx --yes mint@latest broken-links"
   },
   "devDependencies": {
-    "concurrently": "^9.1.2",
+    "concurrently": "^10.1.0",
     "drizzle-orm": "^0.45.4"
   }
 }
