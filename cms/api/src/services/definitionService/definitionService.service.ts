@@ -1,5 +1,6 @@
 import {
   DefinitionError,
+  DocsPageError,
   SecretTypeError,
   TemplateError,
   canonicalJson,
@@ -7,6 +8,8 @@ import {
   renderBody,
   renderPath,
   renderString,
+  starterDocsPage,
+  validateDocsPageDefinition,
   validateProviderDefinition,
   validateSecretTypeDefinition,
   type CatalogKind,
@@ -29,9 +32,9 @@ export function check(definition: unknown): { normalized: ProviderDefinition | n
 export function checkKind(kind: CatalogKind, definition: unknown): { normalized: object | null; issues: string[] } {
   if (kind === 'provider') return check(definition);
   try {
-    return { normalized: validateSecretTypeDefinition(definition), issues: [] };
+    return { normalized: kind === 'docs_page' ? validateDocsPageDefinition(definition) : validateSecretTypeDefinition(definition), issues: [] };
   } catch (e) {
-    if (e instanceof SecretTypeError) return { normalized: null, issues: e.issues };
+    if (e instanceof SecretTypeError || e instanceof DocsPageError) return { normalized: null, issues: e.issues };
     return { normalized: null, issues: [(e as Error).message] };
   }
 }
@@ -39,6 +42,7 @@ export function checkKind(kind: CatalogKind, definition: unknown): { normalized:
 /** A minimal, valid starting point for a new catalog entry of this kind. */
 export function starterFor(kind: CatalogKind, key: string, name: string, description: string): object {
   if (kind === 'provider') return starterDefinition(key, name, description);
+  if (kind === 'docs_page') return starterDocsPage(key, name, description);
   return {
     key,
     version: 1,
@@ -83,7 +87,21 @@ export function diffSecretTypes(draft: unknown, published: unknown | null, publi
   return { againstVersion: publishedVersion, hostChange: false, changes };
 }
 
+/** Where a docs page draft differs from the published version. Pages send nothing anywhere. */
+export function diffDocsPages(draft: unknown, published: unknown | null, publishedVersion: number | null): CmsDiff {
+  const d = obj(draft);
+  const p = obj(published);
+  const changes: CmsDiff['changes'] = [];
+  if (published !== null) {
+    for (const area of ['title', 'description', 'section', 'order', 'icon', 'body'] as const) {
+      if (!same(d[area], p[area])) changes.push({ area, kind: d[area] === undefined ? 'removed' : p[area] === undefined ? 'added' : 'changed' });
+    }
+  }
+  return { againstVersion: publishedVersion, hostChange: false, changes };
+}
+
 export function diffKind(kind: CatalogKind, draft: unknown, published: unknown | null, publishedVersion: number | null): CmsDiff {
+  if (kind === 'docs_page') return diffDocsPages(draft, published, publishedVersion);
   return kind === 'provider' ? diffDefinitions(draft, published, publishedVersion) : diffSecretTypes(draft, published, publishedVersion);
 }
 

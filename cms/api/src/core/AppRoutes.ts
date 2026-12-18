@@ -4,6 +4,7 @@ export enum APP_ROUTES {
   AUTH = '/auth',
   APPLICATION = '/application',
   SECRET_TYPE = '/secretType',
+  DOCS_PAGE = '/docsPage',
   VERSION = '/version',
   AUDIT = '/audit',
 }

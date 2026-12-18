@@ -3,6 +3,7 @@ import { canonicalJson, signaturePayloadFor, type CatalogKind, type SignedDefini
 import { validateSecretTypeDefinition, type SecretTypeDefinition } from '../secrets/schema';
 import { validateProviderDefinition, type ProviderDefinition } from './schema';
 import { pemBlocks } from '../pem';
+import { validateDocsPageDefinition, type DocsPageDefinition } from '../docs/schema';
 
 /**
  * Node-only helpers for verifying CMS-signed definitions (import "@token-vault/shared/signing").
@@ -71,4 +72,8 @@ export function verifySignedDefinition(envelope: SignedDefinition, pinned: strin
 
 export function verifySignedSecretType(envelope: SignedDefinition, pinned: string | PinnedKeys): SecretTypeDefinition {
   return validateSecretTypeDefinition(verifyEnvelope(envelope, pinned, 'secret_type'));
+}
+
+export function verifySignedDocsPage(envelope: SignedDefinition, pinned: string | PinnedKeys): DocsPageDefinition {
+  return validateDocsPageDefinition(verifyEnvelope(envelope, pinned, 'docs_page'));
 }

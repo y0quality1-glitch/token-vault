@@ -3,7 +3,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { orderedFields, type SignedDefinition } from '@token-vault/shared';
-import { SignatureError, verifySignedDefinition, verifySignedSecretType } from '@token-vault/shared/signing';
+import { SignatureError, verifySignedDefinition, verifySignedDocsPage, verifySignedSecretType } from '@token-vault/shared/signing';
 
 /**
  * End-to-end tests of the CMS API against a real PostgreSQL database. Skipped unless

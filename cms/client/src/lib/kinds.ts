@@ -1,6 +1,6 @@
 import { SECRET_CATEGORY_LABELS, type CmsApplicationSummary, type SecretCategory } from '@token-vault/shared';
 
-/** The kinds of CMS catalog entries. Both share the draft → review → sign → publish workflow. */
+/** The kinds of CMS catalog entries. All share the draft → review → sign → publish workflow. */
 export type CatalogKind = CmsApplicationSummary['kind'];
 
 export interface KindConfig {
@@ -34,6 +34,14 @@ export const KINDS: Record<CatalogKind, KindConfig> = {
     singular: 'Secret type',
     noun: 'secret type',
     signatureContext: 'token-vault/secret-type/v1',
+  },
+  docs_page: {
+    basePath: '/docs',
+    apiBase: '/docsPage',
+    plural: 'Docs pages',
+    singular: 'Docs page',
+    noun: 'docs page',
+    signatureContext: 'token-vault/docs-page/v1',
   },
 };
 

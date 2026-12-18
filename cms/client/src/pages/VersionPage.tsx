@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, FileCheck2, Pencil, Play, Rocket, Save, Send, Undo2, XCircle } from 'lucide-react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
-import { DefinitionError, SecretTypeError, validateProviderDefinition, validateSecretTypeDefinition, type CmsPreviewResult, type CmsVersionDetail } from '@token-vault/shared';
+import { DefinitionError, DocsPageError, SecretTypeError, validateDocsPageDefinition, validateProviderDefinition, validateSecretTypeDefinition, type CmsPreviewResult, type CmsVersionDetail } from '@token-vault/shared';
 import { Badge } from '@ui/badge';
 import { Button } from '@ui/button';
 import { Card, CardBody, CardHeader, DetailList } from '@ui/card';
@@ -14,6 +14,7 @@ import { useToast } from '@ui/toast';
 import { useMutation } from '@tv-hooks/useApi';
 import { useQuery } from '@/lib/hooks';
 import { DefinitionForm } from '@/components/DefinitionForm';
+import { DocsPageEditor, DocsPageSummary, type DocsPageShape } from '@/components/DocsPageEditor';
 import { AvailabilityBadge } from '@/components/AvailabilityBadge';
 import { SecretTypePreview, SecretTypeSummary, type SecretTypeShape } from '@/components/SecretTypeView';
 import { VersionBadge } from '@/components/VersionBadge';
@@ -25,6 +26,8 @@ type Tab = 'definition' | 'changes' | 'preview' | 'signature';
 
 interface DefShape {
   name?: string;
+  /** Docs pages have a title instead of a name. */
+  title?: string;
   api?: { baseUrl?: string; allowedHosts?: string[] };
   resource?: { name?: string; label?: string; example?: string };
   resourceFields?: Record<string, { label?: string; example?: string }>;
@@ -68,12 +71,21 @@ function orderedSecret(v: unknown, fieldRecord = false): unknown {
   }
   return v;
 }
-const prettyFor = (kind: CatalogKind) => (v: unknown) => JSON.stringify(kind === 'secret_type' ? orderedSecret(v) : ordered(v), null, 2);
+/** Docs pages: the page's facts first, the body last. */
+const DOCS_ORDER = ['key', 'version', 'title', 'description', 'section', 'order', 'icon', 'body'];
+function orderedDocs(v: unknown): unknown {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return v;
+  const r = (k: string) => (DOCS_ORDER.includes(k) ? DOCS_ORDER.indexOf(k) : DOCS_ORDER.length);
+  return Object.fromEntries(Object.keys(v).sort((a, b) => r(a) - r(b)).map((k) => [k, (v as Record<string, unknown>)[k]]));
+}
+const prettyFor = (kind: CatalogKind) => (v: unknown) => JSON.stringify(kind === 'secret_type' ? orderedSecret(v) : kind === 'docs_page' ? orderedDocs(v) : ordered(v), null, 2);
 
-/** A version of an application (provider definition) or of a secret type, and its review workflow. */
+/** A version of an application (provider definition), a secret type or a docs page, and its review workflow. */
 export function VersionPage({ kind = 'provider' }: { kind?: CatalogKind }) {
   const k = KINDS[kind];
   const secretType = kind === 'secret_type';
+  const docs = kind === 'docs_page';
+  const provider = kind === 'provider';
   const pretty = prettyFor(kind);
   const { key, version } = useParams() as { key: string; version: string };
   /** Which version every call is about (the CMS API takes it in the body). */
@@ -106,12 +118,13 @@ export function VersionPage({ kind = 'provider' }: { kind?: CatalogKind }) {
     if (parsed.error || !parsed.value || typeof parsed.value !== 'object') return null;
     try {
       if (secretType) validateSecretTypeDefinition(parsed.value);
+      else if (docs) validateDocsPageDefinition(parsed.value);
       else validateProviderDefinition(parsed.value);
       return [] as string[];
     } catch (e) {
-      return e instanceof DefinitionError || e instanceof SecretTypeError ? e.issues : [(e as Error).message];
+      return e instanceof DefinitionError || e instanceof SecretTypeError || e instanceof DocsPageError ? e.issues : [(e as Error).message];
     }
-  }, [parsed, secretType]);
+  }, [parsed, secretType, docs]);
 
   const save = useMutation(() => api.post<CmsVersionDetail>('/version/save', { ...ref, definition: parsed.value }));
   const action = useMutation((name: 'submit' | 'withdraw') => api.post<CmsVersionDetail>(`/version/${name}`, ref));
@@ -123,6 +136,7 @@ export function VersionPage({ kind = 'provider' }: { kind?: CatalogKind }) {
   // The version routes serve both kinds: open the version under the section it belongs to.
   if (d.kind && d.kind !== kind) return <Navigate to={`${KINDS[d.kind].basePath}/${key}/versions/${d.version}`} replace />;
   const def = d.definition as DefShape;
+  const name = def.name ?? def.title ?? key;
   const dirty = text !== pretty(d.definition);
   const update = (next: CmsVersionDetail) => {
     v.setData(next);
@@ -134,14 +148,14 @@ export function VersionPage({ kind = 'provider' }: { kind?: CatalogKind }) {
       <PageHeader
         breadcrumbs={[
           { label: k.plural, to: k.basePath },
-          { label: def.name ?? key, to: `${k.basePath}/${key}` },
+          { label: name, to: `${k.basePath}/${key}` },
           { label: `v${d.version}` },
         ]}
-        title={`${def.name ?? key} v${d.version}`}
+        title={`${name} v${d.version}`}
         badge={
           <>
             <VersionBadge status={d.status} />
-            {!secretType && (
+            {provider && (
               <span title="How this version appears in Token Vault's Integration Catalog once published">
                 <AvailabilityBadge availability={(def as { catalog?: { availability?: string } }).catalog?.availability === 'coming_soon' ? 'coming_soon' : 'available'} />
               </span>
@@ -218,7 +232,7 @@ export function VersionPage({ kind = 'provider' }: { kind?: CatalogKind }) {
           </Callout>
         )}
         {d.status === 'IN_REVIEW' && d.can.reviewBlockedReason && !d.can.publishDirectly && <Callout tone="info">{d.can.reviewBlockedReason}</Callout>}
-        {!secretType && d.status === 'IN_REVIEW' && d.diff.hostChange && (
+        {provider && d.status === 'IN_REVIEW' && d.diff.hostChange && (
           <Callout tone="warning" title={d.diff.againstVersion ? 'This version changes where credentials are sent' : 'First publication'}>
             Credentials will be sent to <span className="font-mono">{def.api?.baseUrl}</span> (allowed hosts: <span className="font-mono">{def.api?.allowedHosts?.join(', ')}</span>). The approver must confirm these hosts.
           </Callout>
@@ -232,7 +246,7 @@ export function VersionPage({ kind = 'provider' }: { kind?: CatalogKind }) {
         tabs={[
           { value: 'definition', label: 'Definition' },
           { value: 'changes', label: 'Changes', count: d.diff.changes.length },
-          ...(secretType ? [] : [{ value: 'preview' as const, label: 'Request preview' }]),
+          ...(provider ? [{ value: 'preview' as const, label: 'Request preview' }] : []),
           ...(d.digest ? [{ value: 'signature' as const, label: 'Signature' }] : []),
         ]}
       />
@@ -246,7 +260,9 @@ export function VersionPage({ kind = 'provider' }: { kind?: CatalogKind }) {
                 description={
                   !d.can.edit
                     ? 'Read-only in this state.'
-                    : secretType
+                    : docs
+                      ? 'Edit the page with the form (Markdown body, with a preview) or as JSON. The key and version are set by the CMS.'
+                      : secretType
                       ? 'Edit as JSON; Preview shows the fields, sensitivity and validation of the unsaved document. The key and version are set by the CMS.'
                       : 'Edit with the form or as JSON: both change the same document. The key and version are set by the CMS.'
                 }
@@ -263,7 +279,7 @@ export function VersionPage({ kind = 'provider' }: { kind?: CatalogKind }) {
                           onClick={() => setView(v)}
                           className={view === v ? 'rounded bg-slate-900 px-2.5 py-1 font-medium text-white' : 'rounded px-2.5 py-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40'}
                         >
-                          {v === 'json' ? 'JSON' : secretType ? 'Preview' : 'Form'}
+                          {v === 'json' ? 'JSON' : secretType ? 'Preview' : docs ? 'Page' : 'Form'}
                         </button>
                       ))}
                     </div>
@@ -299,6 +315,8 @@ export function VersionPage({ kind = 'provider' }: { kind?: CatalogKind }) {
                 {view === 'form' && !parsed.error && parsed.value && typeof parsed.value === 'object' ? (
                   secretType ? (
                     <SecretTypePreview def={parsed.value as SecretTypeShape} />
+                  ) : docs ? (
+                    <DocsPageEditor value={parsed.value as DocsPageShape} onChange={(next) => setText(pretty(next))} readOnly={!d.can.edit} issues={liveIssues ?? d.issues} />
                   ) : (
                     <DefinitionForm value={parsed.value as Record<string, unknown>} onChange={(next) => setText(pretty(next))} readOnly={!d.can.edit} issues={liveIssues ?? []} />
                   )
@@ -322,11 +340,11 @@ export function VersionPage({ kind = 'provider' }: { kind?: CatalogKind }) {
                 <CardBody className="space-y-3">
                   {dirty && liveIssues && (
                     <p className={liveIssues.length ? 'text-sm text-amber-700' : 'text-sm text-emerald-700'} data-testid="live-validation">
-                      {liveIssues.length ? `Unsaved changes: ${liveIssues.length} problem${liveIssues.length > 1 ? 's' : ''}${secretType ? '' : ' (shown in the form sections)'}` : 'Unsaved changes are valid.'}
+                      {liveIssues.length ? `Unsaved changes: ${liveIssues.length} problem${liveIssues.length > 1 ? 's' : ''}${provider ? ' (shown in the form sections)' : ''}` : 'Unsaved changes are valid.'}
                     </p>
                   )}
                   {/* Secret types have no form to show them in: list the unsaved problems here. */}
-                  {secretType && dirty && !!liveIssues?.length && (
+                  {!provider && dirty && !!liveIssues?.length && (
                     <ul className="space-y-1.5 text-amber-700" data-testid="live-validation-issues">
                       {liveIssues.map((i) => (
                         <li key={i} className="font-mono text-xs">
@@ -349,12 +367,18 @@ export function VersionPage({ kind = 'provider' }: { kind?: CatalogKind }) {
                   )}
                 </CardBody>
               </Card>
-              {secretType ? <SecretTypeSummary def={(parsed.value && typeof parsed.value === 'object' ? parsed.value : d.definition) as SecretTypeShape} /> : <Summary def={def} />}
+              {secretType ? (
+                <SecretTypeSummary def={(parsed.value && typeof parsed.value === 'object' ? parsed.value : d.definition) as SecretTypeShape} />
+              ) : docs ? (
+                <DocsPageSummary def={(parsed.value && typeof parsed.value === 'object' ? parsed.value : d.definition) as DocsPageShape} />
+              ) : (
+                <Summary def={def} />
+              )}
             </div>
           </div>
         )}
         {tab === 'changes' && <Changes d={d} />}
-        {tab === 'preview' && !secretType && <Preview vref={ref} def={def} valid={d.issues.length === 0} />}
+        {tab === 'preview' && provider && <Preview vref={ref} def={def} valid={d.issues.length === 0} />}
         {tab === 'signature' && d.digest && (
           <Card>
             <CardHeader title="Signature" description={`Ed25519 over ${KINDS[d.kind ?? kind].signatureContext}:<digest>, where digest = sha256(canonical JSON).`} />

@@ -11,7 +11,7 @@ import { audit } from '../auditService/auditService.service';
 import { BaseServices } from '../baseService';
 import { check, starterFor } from '../definitionService/definitionService.service';
 import { addSignature, registerActiveKey } from '../signingService/signingService.service';
-import { KIND_LABEL, OPEN, getApp, now, summarize, toVersionSummary, versionsOf } from './application.queries';
+import { AUDIT_PREFIX, KIND_LABEL, OPEN, getApp, now, summarize, toVersionSummary, versionsOf } from './application.queries';
 
 /**
  * Catalog entries of one kind: applications (provider definitions) or secret types. List,
@@ -70,7 +70,7 @@ export default class ApplicationService extends BaseServices<ApplicationEntity, 
     // Applications and secret types share one key space.
     const taken = await m.findOne(ApplicationEntity, { where: { key: model.key }, select: { kind: true } });
     if (taken) {
-      throw new ServiceError('E30010', `An ${taken.kind === 'provider' ? 'application' : 'secret type'} with key "${model.key}" already exists`, { fields: { key: 'This key is already in use' } });
+      throw new ServiceError('E30010', `${taken.kind === 'provider' ? 'An application' : `A ${KIND_LABEL[taken.kind].toLowerCase()}`} with key "${model.key}" already exists`, { fields: { key: 'This key is already in use' } });
     }
     return model;
   }
@@ -84,7 +84,7 @@ export default class ApplicationService extends BaseServices<ApplicationEntity, 
   }
 
   protected async createPostProcess(m: EntityManager, app: ApplicationEntity, _model: ApplicationModel, user: CmsUser) {
-    await audit(m, user, this.kind === 'provider' ? 'application.created' : 'secret_type.created', { key: app.key, version: 1 }, { name: app.name });
+    await audit(m, user, `${AUDIT_PREFIX[this.kind]}.created`, { key: app.key, version: 1 }, { name: app.name });
     return { key: app.key, version: 1 };
   }
 
@@ -117,7 +117,7 @@ export default class ApplicationService extends BaseServices<ApplicationEntity, 
    * leave the open version with a lower number, which consumers refuse as a rollback.
    */
   async setAvailability(body: AvailabilityDto, user: CmsUser): Promise<{ key: string; version: number; availability: string }> {
-    if (this.kind !== 'provider') throw new ServiceError('E30021', 'Secret types have no catalog availability');
+    if (this.kind !== 'provider') throw new ServiceError('E30021', `${KIND_LABEL[this.kind]}s have no catalog availability`);
     return this.db.executeInTransaction(async (m) => {
       const app = await getApp(m, body.key, 'provider');
       if (app.archived_at) throw new ServiceError('E30011');
@@ -171,7 +171,7 @@ export default class ApplicationService extends BaseServices<ApplicationEntity, 
       if (app.archived_at) throw new ServiceError('E30011', 'Already archived');
       const t = now();
       await m.update(ApplicationEntity, { id: app.id }, { archived_at: t, updated_at: t });
-      await audit(m, user, this.kind === 'provider' ? 'application.archived' : 'secret_type.archived', { key: app.key }, { reason: body.reason });
+      await audit(m, user, `${AUDIT_PREFIX[this.kind]}.archived`, { key: app.key }, { reason: body.reason });
     });
     return { ok: true };
   }

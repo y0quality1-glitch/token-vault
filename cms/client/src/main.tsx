@@ -26,6 +26,9 @@ function App() {
         <Route path="/secret-types" element={<ApplicationsPage key="secret_type" kind="secret_type" />} />
         <Route path="/secret-types/:key" element={<ApplicationPage key="secret_type" kind="secret_type" />} />
         <Route path="/secret-types/:key/versions/:version" element={<VersionPage key="secret_type" kind="secret_type" />} />
+        <Route path="/docs" element={<ApplicationsPage key="docs_page" kind="docs_page" />} />
+        <Route path="/docs/:key" element={<ApplicationPage key="docs_page" kind="docs_page" />} />
+        <Route path="/docs/:key/versions/:version" element={<VersionPage key="docs_page" kind="docs_page" />} />
         <Route path="/audit" element={<AuditPage />} />
         <Route path="/catalog" element={<CatalogPage />} />
         <Route path="*" element={<Navigate to="/applications" replace />} />

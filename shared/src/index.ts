@@ -19,3 +19,4 @@ export * from './alerts';
 export * from './sso';
 export * from './developer-sign-in';
 export * from './management-keys';
+export * from './docs';

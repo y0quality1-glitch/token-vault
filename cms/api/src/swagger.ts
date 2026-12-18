@@ -57,6 +57,10 @@ export const swaggerSpec = {
     [`${CATALOG_PATH}/public-key`]: { get: { tags: ['Catalog (public)'], summary: 'Signing keys', responses: { 200: { description: 'Keys' } } } },
     [`${CATALOG_PATH}/definitions`]: { get: { tags: ['Catalog (public)'], summary: 'Every published definition, signed (ETag)', responses: { 200: { description: 'Catalog' }, 304: { description: 'Unchanged' } } } },
     [`${CATALOG_PATH}/definitions/{key}`]: { get: { tags: ['Catalog (public)'], summary: 'One published definition', parameters: [{ name: 'key', in: 'path', required: true, schema: { type: 'string' } }], responses: { 200: { description: 'Definition' } } } },
+    [`${CATALOG_PATH}/secret-types`]: { get: { tags: ['Catalog (public)'], summary: 'Every published secret type, signed (ETag)', responses: { 200: { description: 'Secret types' }, 304: { description: 'Unchanged' } } } },
+    [`${CATALOG_PATH}/secret-types/{key}`]: { get: { tags: ['Catalog (public)'], summary: 'One published secret type', parameters: [{ name: 'key', in: 'path', required: true, schema: { type: 'string' } }], responses: { 200: { description: 'Secret type' } } } },
+    [`${CATALOG_PATH}/docs`]: { get: { tags: ['Catalog (public)'], summary: 'Every published docs page, signed (ETag)', responses: { 200: { description: 'Docs pages' }, 304: { description: 'Unchanged' } } } },
+    [`${CATALOG_PATH}/docs/{key}`]: { get: { tags: ['Catalog (public)'], summary: 'One published docs page', parameters: [{ name: 'key', in: 'path', required: true, schema: { type: 'string' } }], responses: { 200: { description: 'Docs page' } } } },
   },
 };
 
