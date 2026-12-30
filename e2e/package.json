@@ -11,11 +11,11 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "devDependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@peculiar/x509": "3.1.0",
-    "@playwright/test": "1.65.2",
+    "@playwright/test": "1.66.1",
     "@token-vault/shared": "0.1.0",
-    "@types/node": "^22.20.7",
+    "@types/node": "^22.20.8",
     "@types/pg": "^8.23.1",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
